@@ -490,6 +490,7 @@ export type Popups =
     | "node_options"
     | "ai_model_manager"
     | "ai_chat"
+    | "auto_lyrics"
 
 export type DefaultProjectNames = "date" | "today" | "sunday" | "week" | "custom" | "blank"
 
