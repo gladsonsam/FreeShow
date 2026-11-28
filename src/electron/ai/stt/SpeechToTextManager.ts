@@ -1,3 +1,5 @@
+import { TrainingCapture } from "../../training/TrainingCapture"
+import { randomUUID } from "node:crypto"
 import type { SttEngineOptions } from "../../../types/ai/AiSettings"
 import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
@@ -12,6 +14,10 @@ const sanitizeError = (msg: string) => msg.replace(/\s+/g, " ").trim().slice(0, 
 
 export class SpeechToText {
     static transcriberEngine: SttEngine | null = null
+    private static trainingInfo: Record<string, unknown> = {}
+    private static trainingSession = ""
+    private static trainingSamples = 0
+    private static trainingAnchorAt = 0
     static sessionToken = 0
     private static segmentListeners = new Set<SegmentListener>()
 
@@ -28,6 +34,11 @@ export class SpeechToText {
         }
 
         this.transcriberEngine = created.transcriber
+        this.trainingSession = randomUUID()
+        this.trainingSamples = 0
+        this.trainingAnchorAt = 0
+        this.trainingInfo = { engine, language: options.language || "en", model: options.model || (engine === "lyrics-whisper" ? "Whisper medium int8" : "Nemotron") }
+        TrainingCapture.event("transcription_session_start", { transcriptionSessionId: this.trainingSession, engine, language: options.language || "en", model: options.model || (engine === "lyrics-whisper" ? "Whisper medium int8" : "Nemotron"), annotationStatus: "machine generated, unverified", segmentTiming: "decoder segment/window, not verified word timing" })
 
         try {
             await this.transcriberEngine.start()
@@ -44,7 +55,7 @@ export class SpeechToText {
     }
 
     static stop() {
-        this.stopInternal(true)
+        return this.stopInternal(true)
     }
 
     private static async stopInternal(emitStatus: boolean) {
@@ -59,11 +70,21 @@ export class SpeechToText {
             console.error("Error stopping STT engine:", err)
         }
 
+        TrainingCapture.event("transcription_session_end", { transcriptionSessionId: this.trainingSession, receivedSamples: this.trainingSamples })
+        this.trainingSession = ""
         sendToMain(ToMain.AI_TRANSCRIPT, { text: "", interim: true })
         if (emitStatus) sendToMain(ToMain.AI_STATUS, { state: "stopped" })
     }
 
     static pushAudio(buffer: Uint8Array) {
+        if (this.transcriberEngine && buffer?.byteLength) {
+            this.trainingSamples += Math.floor(buffer.byteLength / 2)
+            const now = Date.now()
+            if (now - this.trainingAnchorAt >= 5000) {
+                this.trainingAnchorAt = now
+                TrainingCapture.event("transcription_audio_anchor", { transcriptionSessionId: this.trainingSession, ...this.trainingInfo, sampleRate: 16000, receivedSamples: this.trainingSamples, blockSamples: Math.floor(buffer.byteLength / 2), receivedUtcMs: now, annotationStatus: "audio clock anchored at IPC receipt; capture latency uncalibrated" })
+            }
+        }
         this.transcriberEngine?.pushAudio(buffer)
     }
 
@@ -82,6 +103,7 @@ export class SpeechToText {
     static removeSegmentListener = (listener: SegmentListener) => this.segmentListeners.delete(listener)
 
     private static onSegment = (segment: TranscriberSegment) => {
+        TrainingCapture.event("transcript_segment", { transcriptionSessionId: this.trainingSession, ...this.trainingInfo, ...segment, annotationStatus: "machine generated, unverified" })
         sendToMain(ToMain.AI_TRANSCRIPT, segment)
         this.segmentListeners.forEach((listener) => listener(segment))
     }

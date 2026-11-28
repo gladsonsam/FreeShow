@@ -1,3 +1,4 @@
+import { withTrainingActor } from "../../training/capture"
 // Orchestrates the auto-lyrics feature: mic capture -> Learn & Follow engine ->
 // decision -> navigation/suggestion.
 //
@@ -309,7 +310,7 @@ class AutoLyricsControllerClass {
         const suggestion = get(autoLyrics).suggestion
         if (!suggestion) return false
         const out = this.getActiveOutput()
-        this.navigateToSlide(suggestion.showId, out?.slide?.layout || "", suggestion.slideIndex)
+        this.navigateToSlide(suggestion.showId, out?.slide?.layout || "", suggestion.slideIndex, "operator-confirmed-auto-lyrics")
         this.setSuggestion(null)
         return true
     }
@@ -320,7 +321,7 @@ class AutoLyricsControllerClass {
         return true
     }
 
-    private navigateToSlide(showId: string, layoutId: string, index: number) {
+    private navigateToSlide(showId: string, layoutId: string, index: number, source = "auto-lyrics") {
         if (get(outLocked)) return
         const out = this.getActiveOutput()
         const outputId = out?.id || ""
@@ -329,8 +330,10 @@ class AutoLyricsControllerClass {
         if (!layoutRef) return
 
         this.selfNavigating = true
-        setOutput("slide", { id: showId, layout, index }, false, outputId)
-        updateOut(showId, index, layoutRef, true, outputId)
+        withTrainingActor(source, () => {
+            setOutput("slide", { id: showId, layout, index }, false, outputId)
+            updateOut(showId, index, layoutRef, true, outputId)
+        })
 
         this.lastOutIndex = index
         setTimeout(() => (this.selfNavigating = false), 100)

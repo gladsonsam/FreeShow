@@ -24,6 +24,10 @@ import type { SaveData, SaveListSyncedSettings } from "./../Save"
 export const MAIN = "MAIN"
 
 export enum Main {
+    TRAINING_STATUS = "TRAINING_STATUS",
+    TRAINING_CONFIG = "TRAINING_CONFIG",
+    TRAINING_OUTPUT = "TRAINING_OUTPUT",
+    TRAINING_OPEN_FOLDER = "TRAINING_OPEN_FOLDER",
     // DEV
     LOG = "LOG",
     IS_DEV = "IS_DEV",
@@ -202,6 +206,8 @@ export enum Main {
 }
 
 export interface MainSendPayloads {
+    [Main.TRAINING_CONFIG]: Partial<import("../Training").TrainingConfig> & { obsPassword?: string }
+    [Main.TRAINING_OUTPUT]: import("../Training").TrainingOutputEvent
     // DEV
     [Main.LOG]: any
     /////
@@ -321,6 +327,8 @@ export interface MainSendPayloads {
 }
 
 export interface MainReturnPayloads {
+    [Main.TRAINING_STATUS]: import("../Training").TrainingStatus
+    [Main.TRAINING_CONFIG]: import("../Training").TrainingStatus
     // DEV
     [Main.IS_DEV]: boolean
     [Main.GET_CACHE_PATH]: string

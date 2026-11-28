@@ -1,3 +1,4 @@
+import { refreshTrainingStatus } from "../training/capture"
 import { get } from "svelte/store"
 import type { ContentProviderId } from "../../electron/contentProviders/base/types"
 import { OUTPUT, STARTUP } from "../../types/Channels"
@@ -78,6 +79,7 @@ async function startupMain() {
     // before storeSubscriber, so the signatures see every message
     setBeforeOutputSend(renderSignatureHook)
     storeSubscriber()
+    void refreshTrainingStatus()
     // Restore live song recognition independently of the taught-arrangement follower.
     const autoLyricsSettings = get(special).autoLyrics
     if (autoLyricsSettings?.enabled || autoLyricsSettings?.recognizeSongs) autoLyricsController.applySettings(autoLyricsSettings)

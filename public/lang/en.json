@@ -1566,7 +1566,10 @@
         "auto_lyrics_live_hint": "Listen for songs in your library and suggest lyric slides. No project or teaching recording is required. Uses the same microphone as scripture detection.",
         "auto_lyrics_live_delay": "Whisper is recommended for singing. It gathers audio before recognizing words, so suggestions may be delayed.",
         "auto_lyrics_shared_engine": "One recognition engine and microphone are shared by song and scripture detection.",
-        "auto_lyrics_suggested_song": "Suggested song"
+        "auto_lyrics_suggested_song": "Suggested song",
+        "training_capture": "Training data capture",
+        "training_capture_enable": "Log slide changes for training",
+        "training_capture_obs": "Capture OBS recording timestamps"
     },
     "gpu": {
         "no_acceleration": "Graphics acceleration is unavailable",

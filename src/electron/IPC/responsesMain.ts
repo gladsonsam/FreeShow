@@ -1,3 +1,4 @@
+import { TrainingCapture } from "../training/TrainingCapture"
 import * as Sentry from "@sentry/electron/main"
 import type { BrowserWindow, DesktopCapturerSource } from "electron"
 import { app, desktopCapturer, screen, shell, systemPreferences } from "electron"
@@ -63,6 +64,12 @@ export const mainResponses: MainResponses = {
     [Main.IP]: () => getLocalIPs(),
     [Main.CHECK_RAM_USAGE]: () => checkRamUsage(),
     // STORES
+    [Main.TRAINING_STATUS]: () => TrainingCapture.status(),
+    [Main.TRAINING_CONFIG]: (data) => TrainingCapture.configure(data),
+    [Main.TRAINING_OUTPUT]: (data) => TrainingCapture.output(data),
+    [Main.TRAINING_OPEN_FOLDER]: () => {
+        void TrainingCapture.openFolder()
+    },
     [Main.SETTINGS]: () => getStore("SETTINGS"),
     [Main.SYNCED_SETTINGS]: () => getStore("SYNCED_SETTINGS"),
     [Main.STAGE]: () => getStore("STAGE"),

@@ -1,3 +1,4 @@
+import { TrainingCapture } from "../training/TrainingCapture"
 import { app, ipcMain, powerSaveBlocker } from "electron"
 import { mainWindow, powerSaveBlockerId, resetMainWindow } from ".."
 import { Main } from "../../types/IPC/Main"
@@ -34,7 +35,8 @@ export async function exitApp() {
 
     dialogClose = false
 
-    SpeechToText.stop()
+    await SpeechToText.stop()
+    TrainingCapture.stop()
 
     RtmpStreamer.stopAll()
     await OutputHelper.Lifecycle.closeAllOutputs()
