@@ -1,0 +1,117 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { get } from "svelte/store"
+vi.mock("../../stores", async () => {
+    const { writable } = await import("svelte/store")
+    return { ai: writable({ enabled: true }), aiSttStatus: writable({ state: "listening" }), sttTempDisabled: writable(false), categories: writable({}), shows: writable({}), textCache: writable({}) }
+})
+import { ai, aiSttStatus, categories, shows, sttTempDisabled, textCache } from "../../stores"
+import { songRecognition, songRecognitionController } from "./songRecognitionController"
+class FakeWorker {
+    static latest: FakeWorker
+    onmessage: ((event: { data: any }) => void) | null = null
+    onerror: (() => void) | null = null
+    messages: any[] = []
+    terminated = false
+    constructor() {
+        FakeWorker.latest = this
+    }
+    postMessage(message: any) {
+        this.messages.push(message)
+    }
+    terminate() {
+        this.terminated = true
+    }
+    reply(data: any) {
+        this.onmessage?.({ data })
+    }
+}
+function ready() {
+    vi.advanceTimersByTime(150)
+    const worker = FakeWorker.latest
+    const message = worker.messages.at(-1)
+    worker.reply({ type: "ready", revision: message.revision, count: message.documents.length })
+    return worker
+}
+function result(worker: FakeWorker, message = worker.messages.at(-1)) {
+    worker.reply({ type: "result", revision: message.revision, request: message.request, candidates: [{ id: "song", title: "Song", excerpt: "Words", score: 0.8 }] })
+}
+describe("song recognition worker lifecycle", () => {
+    beforeEach(() => {
+        vi.useFakeTimers()
+        vi.stubGlobal("Worker", FakeWorker)
+        ai.update((a) => ({ ...a, enabled: true }))
+        aiSttStatus.set({ state: "listening" })
+        sttTempDisabled.set(false)
+        categories.set({ song: { name: "Songs", icon: "song" }, imported: { name: "Imported", icon: "song" } } as any)
+        shows.set({ song: { name: "Song", category: "song" }, imported: { name: "Imported", category: "imported" }, sermon: { name: "Sermon", category: "converted" } } as any)
+        textCache.set({ song: "He wont fail", imported: "Other lyrics here", sermon: "Sermon text" })
+        songRecognitionController.configure(true)
+    })
+    afterEach(() => {
+        songRecognitionController.configure(false)
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
+    })
+    it("indexes custom song categories and excludes non-song presentations", () => {
+        const worker = ready()
+        expect(worker.messages[0].documents.map((d: any) => d.id)).toEqual(["song", "imported"])
+    })
+    it("keeps only the latest pending transcript and never publishes superseded work", () => {
+        const worker = ready()
+        songRecognitionController.receive({ text: "He wont fail" })
+        const old = worker.messages.at(-1)
+        songRecognitionController.receive({ text: "Other lyrics here" })
+        songRecognitionController.receive({ text: "Fresh words now" })
+        expect(worker.messages.filter((m) => m.type === "query")).toHaveLength(1)
+        result(worker, old)
+        expect(get(songRecognition).candidates).toEqual([])
+        expect(worker.messages.at(-1).text).toContain("Fresh words now")
+        result(worker)
+        expect(get(songRecognition).candidates).toHaveLength(1)
+        vi.advanceTimersByTime(12000)
+        expect(get(songRecognition).candidates).toEqual([])
+    })
+    it("ignores interim text and clears late worker responses when transcription stops", () => {
+        const worker = ready()
+        songRecognitionController.receive({ text: "interim words here", interim: true })
+        expect(worker.messages.filter((m) => m.type === "query")).toHaveLength(0)
+        songRecognitionController.receive({ text: "final words here" })
+        const job = worker.messages.at(-1)
+        ai.update((a) => ({ ...a, enabled: false }))
+        result(worker, job)
+        expect(get(songRecognition).candidates).toEqual([])
+    })
+    it("does not publish a result for a song deleted while matching", () => {
+        const worker = ready()
+        songRecognitionController.receive({ text: "some final words" })
+        const job = worker.messages.at(-1)
+        shows.set({})
+        result(worker, job)
+        expect(get(songRecognition).candidates).toEqual([])
+        vi.advanceTimersByTime(150)
+        expect(worker.messages.at(-1).type).toBe("index")
+        expect(worker.messages.at(-1).documents).toEqual([])
+    })
+    it("keeps the index when only usage metadata changes and clears suggestions on capture failure", () => {
+        const worker = ready()
+        songRecognitionController.receive({ text: "He wont fail" })
+        result(worker)
+        expect(get(songRecognition).candidates).toHaveLength(1)
+        shows.update((all) => ({ ...all, song: { ...all.song, timestamps: { created: 0, modified: 0, used: 20 } } }))
+        vi.advanceTimersByTime(150)
+        expect(worker.messages.filter((m) => m.type === "index")).toHaveLength(1)
+        expect(get(songRecognition).candidates).toHaveLength(1)
+        aiSttStatus.set({ state: "error" })
+        expect(get(songRecognition).candidates).toEqual([])
+    })
+    it("terminates work when disabled and ignores results from an old worker", () => {
+        const worker = ready()
+        songRecognitionController.receive({ text: "some final words" })
+        const job = worker.messages.at(-1)
+        songRecognitionController.configure(false)
+        result(worker, job)
+        expect(worker.terminated).toBe(true)
+        expect(get(songRecognition).status).toBe("off")
+        expect(get(songRecognition).candidates).toEqual([])
+    })
+})

@@ -24,3 +24,6 @@ test-results/
 .serena
 # Auto Lyrics harness fixtures (local audio, often copyrighted)
 fixtures/autolyrics/
+
+# Also ignore linked development dependencies
+/node_modules

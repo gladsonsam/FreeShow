@@ -1544,7 +1544,15 @@
         "auto": "Auto",
         "section_trigger_action": "Trigger action when navigating presentation to a section",
         "rss": "RSS",
-        "txt": "TXT"
+        "txt": "TXT",
+        "auto_lyrics_recognize": "Suggest songs from live transcription",
+        "auto_lyrics_follow_heading": "Follow a taught arrangement",
+        "auto_lyrics_recognition_error": "Song suggestions could not start. Turn song suggestions off and on to retry.",
+        "auto_lyrics_recognition_setup": "Enable AI transcription and choose its microphone and model to listen. Songs are suggested for review; they are not projected automatically.",
+        "auto_lyrics_recognition_indexing": "Preparing the lyric library…",
+        "auto_lyrics_recognition_listening": "Listening for lyrics",
+        "auto_lyrics_recognition_songs": "songs with searchable lyrics",
+        "auto_lyrics_recognition_open": "Open song"
     },
     "gpu": {
         "no_acceleration": "Graphics acceleration is unavailable",

@@ -13,6 +13,7 @@ import { _show } from "../../components/helpers/shows"
 import { newToast } from "../../utils/common"
 import { translateText } from "../../utils/language"
 import { autoLyrics, outLocked, outputs, shows, showsCache } from "../../stores"
+import { songRecognitionController } from "./songRecognitionController"
 import { MicCapture } from "../micCapture"
 import { getActiveLyricsOutput } from "./activeOutput"
 import { FollowEngine, type FollowSongContext } from "./followEngine"
@@ -42,6 +43,8 @@ class AutoLyricsControllerClass {
     async applySettings(next: Partial<AutoLyricsSettings> | undefined) {
         const prev = this.settings
         this.settings = { ...AUTO_LYRICS_DEFAULTS, ...(next || {}) }
+
+        songRecognitionController.configure(this.settings.recognizeSongs)
 
         if (!this.settings.enabled) {
             if (this.active) this.disable()

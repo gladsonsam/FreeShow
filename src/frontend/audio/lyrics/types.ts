@@ -11,6 +11,7 @@ export type AutoLyricsMode = "suggest" | "auto"
 // Persisted under "special.autoLyrics"
 export interface AutoLyricsSettings {
     enabled: boolean
+    recognizeSongs: boolean
     mode: AutoLyricsMode
     micId: string
     threshold: number // 0-100 confidence required to act
@@ -19,7 +20,8 @@ export interface AutoLyricsSettings {
 
 export const AUTO_LYRICS_DEFAULTS: AutoLyricsSettings = {
     enabled: false,
-    mode: "auto",
+    recognizeSongs: false,
+    mode: "suggest",
     micId: "",
     threshold: 55,
     leadMs: 400

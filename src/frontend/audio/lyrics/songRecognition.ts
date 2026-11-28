@@ -1,0 +1,101 @@
+// Pure, worker-safe retrieval. Similarities are evidence scores, never probabilities.
+export interface LyricDocument {
+    id: string
+    title: string
+    text: string
+}
+export interface LyricCandidate {
+    id: string
+    title: string
+    excerpt: string
+    score: number
+}
+const wordSegmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "word" }) : null
+export function lyricWords(text: string): string[] {
+    const normalized = text.normalize("NFKC").toLowerCase().replace(/[’']/g, "")
+    if (wordSegmenter) return [...wordSegmenter.segment(normalized)].filter((part) => part.isWordLike).map((part) => part.segment)
+    return normalized.match(/[\p{L}\p{N}\p{M}]+/gu) || []
+}
+
+function orderedOverlap(a: string[], b: string[]) {
+    const row = new Array(b.length + 1).fill(0)
+    for (const word of a) {
+        let previous = 0
+        for (let j = 1; j <= b.length; j++) {
+            const saved = row[j]
+            row[j] = word === b[j - 1] ? previous + 1 : Math.max(row[j], row[j - 1])
+            previous = saved
+        }
+    }
+    return row[b.length]
+}
+export class LyricIndex {
+    private docs = new Map<string, { title: string; words: string[]; positions: Map<string, number[]> }>()
+    private postings = new Map<string, Set<string>>()
+    constructor(documents: LyricDocument[]) {
+        for (const doc of documents) {
+            // Ignore single-letter/chord debris; retain combining marks in Indic scripts.
+            const words = lyricWords(doc.text).filter((w) => !/^[a-z]$/i.test(w))
+            if (words.length < 3) continue
+            const positions = new Map<string, number[]>()
+            words.forEach((word, i) => {
+                if (!positions.has(word)) positions.set(word, [])
+                positions.get(word)!.push(i)
+            })
+            this.docs.set(doc.id, { title: doc.title, words, positions })
+            for (const word of positions.keys()) {
+                if (!this.postings.has(word)) this.postings.set(word, new Set())
+                this.postings.get(word)!.add(doc.id)
+            }
+        }
+    }
+    get size() {
+        return this.docs.size
+    }
+    search(text: string): LyricCandidate[] {
+        const query = lyricWords(text)
+            .filter((w) => !/^[a-z]$/i.test(w))
+            .slice(-32)
+        const unique = [...new Set(query)]
+        if (query.length < 3 || unique.length < 2 || (query.length > 24 && unique.length / query.length < 0.2)) return []
+        const idf = (w: string) => Math.log(1 + this.docs.size / (1 + (this.postings.get(w)?.size || 0)))
+        const total = unique.reduce((sum, w) => sum + idf(w), 0)
+        const coarse = new Map<string, { weight: number; hits: number }>()
+        for (const word of unique)
+            for (const id of this.postings.get(word) || []) {
+                const old = coarse.get(id) || { weight: 0, hits: 0 }
+                coarse.set(id, { weight: old.weight + idf(word), hits: old.hits + 1 })
+            }
+        const candidates: LyricCandidate[] = []
+        // Bound expensive alignment work; shortlist by corpus-weighted word evidence.
+        const shortlist = [...coarse]
+            .filter(([, v]) => v.hits >= 2)
+            .sort((a, b) => b[1].weight - a[1].weight || a[0].localeCompare(b[0]))
+            .slice(0, 80)
+        for (const [id] of shortlist) {
+            const doc = this.docs.get(id)!
+            let score = 0,
+                excerpt = ""
+            const starts = new Set<number>()
+            for (const word of unique)
+                for (const pos of doc.positions.get(word) || []) {
+                    starts.add(Math.max(0, pos - Math.floor(query.length / 2)))
+                    starts.add(Math.max(0, pos - query.length + 1))
+                }
+            // Pathological repeated songs must not create unbounded worker jobs.
+            for (const start of [...starts].slice(0, 300)) {
+                const span = doc.words.slice(start, start + query.length + 4)
+                const overlap = new Set(span)
+                const coverage = unique.reduce((sum, w) => sum + (overlap.has(w) ? idf(w) : 0), 0) / total
+                const order = (2 * orderedOverlap(query, span)) / (query.length + span.length)
+                const value = 0.65 * order + 0.35 * coverage
+                if (value > score) {
+                    score = value
+                    excerpt = span.join(" ")
+                }
+            }
+            if (score >= 0.4) candidates.push({ id, title: doc.title, excerpt, score })
+        }
+        return candidates.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, 3)
+    }
+}

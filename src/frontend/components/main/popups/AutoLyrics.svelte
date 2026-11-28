@@ -1,4 +1,5 @@
 <script lang="ts">
+    import SongSuggestions from "./SongSuggestions.svelte"
     import { onDestroy, onMount } from "svelte"
     import { AudioMicrophone } from "../../../audio/audioMicrophone"
     import { autoLyricsController } from "../../../audio/lyrics/autoLyricsController"
@@ -176,6 +177,11 @@
     }
 </script>
 
+<MaterialToggleSwitch label="settings.auto_lyrics_recognize" checked={settings.recognizeSongs} defaultValue={false} on:change={(e) => update("recognizeSongs", e.detail)} />
+{#if settings.recognizeSongs}
+    <SongSuggestions />
+{/if}
+<HRule title="settings.auto_lyrics_follow_heading" />
 <MaterialToggleSwitch label="settings.auto_lyrics_enable" checked={settings.enabled} defaultValue={false} on:change={(e) => update("enabled", e.detail)} />
 
 {#if settings.enabled}

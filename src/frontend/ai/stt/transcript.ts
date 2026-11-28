@@ -1,3 +1,4 @@
+import { songRecognitionController } from "../../audio/lyrics/songRecognitionController"
 import { get } from "svelte/store"
 import { ai, sttTranscript } from "../../stores"
 import { newToast } from "../../utils/common"
@@ -28,6 +29,8 @@ export class Transcript {
 
     static push(part: TranscriptPart) {
         if (!get(ai).enabled) return
+
+        songRecognitionController.receive(part)
 
         const textPart = part.text.trim()
 

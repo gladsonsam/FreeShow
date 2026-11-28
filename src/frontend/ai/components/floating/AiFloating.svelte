@@ -1,4 +1,5 @@
 <script lang="ts">
+    import SongSuggestions from "../../../components/main/popups/SongSuggestions.svelte"
     import { onDestroy } from "svelte"
     import { fade } from "svelte/transition"
     import Icon from "../../../components/helpers/Icon.svelte"
@@ -255,6 +256,7 @@
                 </div>
 
                 {#if activeTab === "transcription"}
+                    {#if $special.autoLyrics?.recognizeSongs}<SongSuggestions />{/if}
                     <AiTranscription {state} />
                 {:else if activeTab === "chat"}
                     <AiChat />
