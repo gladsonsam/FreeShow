@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { LiveListeningSession } from "../../stt/liveListeningSession"
+    import { songRecognition } from "../../../audio/lyrics/songRecognitionController"
     import SongSuggestions from "../../../components/main/popups/SongSuggestions.svelte"
     import { onDestroy } from "svelte"
     import { fade } from "svelte/transition"
@@ -15,7 +17,7 @@
     import AiVisual from "./AiVisual.svelte"
     import SmartAction from "./SmartAction.svelte"
 
-    let state: "loading" | "inactive" | "error" | "listening" | "processing" = "loading"
+    let state: "loading" | "inactive" | "error" | "listening" | "processing" = "inactive"
 
     // Active tab state
     let activeTab: "transcription" | "chat" = "transcription"
@@ -88,78 +90,36 @@
     $: isEnabled = $ai.enabled
     $: micDeviceId = $ai.stt?.micDeviceId
 
-    let lastMic = ""
-    let lastEngine = ""
-
-    $: engineId = resolveEngineId($ai.stt?.engine, $language)
-    function resolveEngineId(explicit: string | undefined, _locale: string): string {
+    $: engineId = resolveSttEngineForSettings($ai.stt?.engine, $language)
+    function resolveSttEngineForSettings(explicit: string | undefined, _locale: string): string {
         return explicit || resolveSttEngine()
     }
-
-    let sessionToken = 0
-    $: syncSession(isEnabled, micDeviceId, engineId, $sttTempDisabled)
-    async function syncSession(enabled: boolean | undefined, mic: string | undefined, engine: string, tempDisabled: boolean) {
-        const currentLock = ++sessionToken
-        const shouldBeActive = Boolean(enabled && mic && !tempDisabled)
-        const micChanged = (mic || "") !== lastMic
-        const engineChanged = engine !== lastEngine
-
-        if (shouldBeActive) {
-            const isCurrentlyActive = state === "listening" || state === "processing" || state === "loading"
-            if (isCurrentlyActive && !micChanged && !engineChanged) return
-
-            const wasInactive = state === "inactive"
-            state = "loading"
-
-            lastMic = mic || ""
-            lastEngine = engine
-
-            if (wasInactive) {
-                const result = await SpeechToText.enable()
-                if (currentLock !== sessionToken || result.aborted) return
-                state = result.ok ? "listening" : "error"
-            } else {
-                const capture = micChanged ? await SpeechToText.restartCapture() : { ok: true }
-                if (currentLock !== sessionToken || capture.aborted) return
-
-                const engineResult = engineChanged ? await SpeechToText.restartEngine() : { ok: true }
-                if (currentLock !== sessionToken || engineResult.aborted) return
-
-                if (!capture.ok || !engineResult.ok) state = "error"
-                else state = "listening"
-            }
-            return
-        }
-
-        lastMic = mic || ""
-        lastEngine = engine
-
-        if (state !== "inactive") {
-            SpeechToText.disable()
-            if (currentLock === sessionToken) {
-                state = "inactive"
-            }
-        }
-    }
-
-    $: if (state === "listening" && $aiSttStatus.state === "error") {
-        state = "error"
-        SpeechToText.stopCapture()
-    }
+    const liveSession = new LiveListeningSession(SpeechToText, (next) => {
+        state = next
+    })
+    $: liveSession.sync({ enabled: !!isEnabled, mic: micDeviceId || "", engine: engineId, paused: $sttTempDisabled })
+    $: if (state === "listening" && $aiSttStatus.state === "error") liveSession.fail()
 
     $: audioLevel = $audioLevelStore
 
     onDestroy(() => {
         if (burstTimer) clearTimeout(burstTimer)
-        if (state !== "inactive") SpeechToText.disable()
+        liveSession.stop()
     })
 
     // LISTEN TOGGLE
+    $: if ($activeTriggerFunction.startsWith("toggle_stt_listening:")) {
+        const action = $activeTriggerFunction.split(":")[1]
+        if (action === "on") toggleListening(true)
+        else if (action === "off") toggleListening(false)
+        else toggleListening()
+    }
     function toggleListening(enable?: boolean) {
         const turnOn = enable === undefined ? !isListening : enable
         if (turnOn) {
             if (isListening) return
             sttTempDisabled.set(false)
+            if (state === "error") void enableListening()
         } else {
             if (!isListening && state === "inactive") return
             sttTempDisabled.set(true)
@@ -167,15 +127,10 @@
     }
 
     $: isListening = state === "listening"
-    $: isStarting = state === "processing"
 
     async function enableListening() {
-        if ($sttTempDisabled || isStarting || !isEnabled || !micDeviceId) return
-        if (isListening) return
-
-        const result = await SpeechToText.enable()
-        if (result.aborted) return
-        if (isEnabled && micDeviceId && !$sttTempDisabled) state = result.ok ? "listening" : "error"
+        if ($sttTempDisabled || !isEnabled) return
+        await liveSession.retry()
     }
 
     function openSettings() {
@@ -183,6 +138,8 @@
         settingsTab.set("ai")
         activePage.set("settings")
     }
+
+    $: suggestedSong = $special.autoLyrics?.recognizeSongs ? $songRecognition.candidates[0] : null
 
     // AUTO LYRICS BADGE (shares this circle instead of its own pill)
     $: lyricsEnabled = !!$special.autoLyrics?.enabled
@@ -221,6 +178,13 @@
 {/if}
 
 <div class="speech-widget {isOpen ? 'is-open' : 'is-closed'}">
+    {#if !isOpen && suggestedSong}
+        <button class="live-song-preview" on:click={openLyricsPopup} aria-live="polite">
+            <span>{translateText("settings.auto_lyrics_suggested_song")}</span>
+            <strong>{suggestedSong.title}</strong>
+            {#if suggestedSong.slide}<span>{translateText("settings.auto_lyrics_recognition_possible_slide")} {suggestedSong.slide.index + 1}{suggestedSong.slide.ambiguous ? " · ?" : ""}</span>{/if}
+        </button>
+    {/if}
     {#if showLyricsBadge}
         <button class="lyrics-badge state-{lyricsFollow?.state || 'idle'}" class:error={lyricsError} title={lyricsTitle} on:click={openLyricsPopup} aria-label="Auto Lyrics">
             <Icon id="lyrics" size={0.85} white />
@@ -236,7 +200,7 @@
 
                     <div class="headerActions">
                         {#if activeTab === "transcription"}
-                            <MaterialToggleSwitch label="" checked={isListening} disabled={state !== "inactive" && state !== "listening"} style="margin-right: 5px;" on:change={() => toggleListening()} small />
+                            <MaterialToggleSwitch label="" checked={isListening} disabled={state === "loading" || state === "processing"} style="margin-right: 5px;" on:change={() => toggleListening()} small />
                         {/if}
 
                         <MaterialButton icon="settings" title="menu.settings" style="padding: 10px;" on:click={openSettings} />
@@ -291,6 +255,32 @@
     }
 
     /* auto-lyrics status badge sharing the STT circle (no separate pill) */
+    .live-song-preview {
+        position: absolute;
+        right: 0;
+        bottom: 84px;
+        width: 300px;
+        max-width: calc(100vw - 90px);
+        display: grid;
+        gap: 5px;
+        padding: 12px 16px;
+        text-align: left;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        color: var(--text);
+        background: var(--primary);
+        border: 1px solid var(--secondary);
+        border-radius: 12px;
+        box-shadow: 0 6px 22px rgb(0 0 0 / 0.3);
+        cursor: pointer;
+    }
+    .live-song-preview span {
+        font-size: 0.8em;
+        opacity: 0.75;
+    }
+    .live-song-preview:hover {
+        border-color: var(--text);
+    }
     .lyrics-badge {
         position: absolute;
         top: -7px;

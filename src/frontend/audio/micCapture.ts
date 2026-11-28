@@ -4,6 +4,7 @@
 //
 // Buffers passed to onBlock are only valid during the call.
 
+import { micPacketBytes } from "./micPacket"
 import { Main } from "../../types/IPC/Main"
 import { sendMain } from "../IPC/main"
 
@@ -84,7 +85,10 @@ export class MicCapture {
             const worklet = new AudioWorkletNode(ctx, "stt-processor")
 
             const session: Session = { deviceId, stream, ctx, analyser, consumers: new Map() }
-            worklet.port.onmessage = (e) => this.emit(session, e.data)
+            worklet.port.onmessage = (e) => {
+                const bytes = micPacketBytes(e.data)
+                if (bytes) this.emit(session, bytes)
+            }
 
             source.connect(worklet)
             // produces no sound, but only runs while connected

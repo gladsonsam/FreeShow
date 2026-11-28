@@ -29,7 +29,9 @@ if (parentPort) {
                 await driver.start()
                 post({ type: "ready" })
             } else if (data.type === "audio") {
+                if (data.skippedSamples && driver instanceof WhisperLyricsDriver) driver.skipAudio(data.skippedSamples)
                 driver?.pushAudio(data.data)
+                post({ type: "audio-ready" })
             } else if (data.type === "stop") {
                 await driver?.stop()
                 driver = null

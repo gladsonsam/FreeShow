@@ -1,4 +1,5 @@
 import path from "path"
+import { LiveAudioQueue } from "../liveAudioQueue"
 import type { SttEngineOptions } from "../../../../types/ai/AiSettings"
 import { LocalModelManager } from "../../setup/LocalModelManager"
 import { ensureSherpaRuntime, getSherpaWorkerEnv, isSherpaRuntimeReady } from "../../setup/sherpa-onnx"
@@ -32,6 +33,9 @@ export class NemotronTranscriber {
     private restarting = false
     private modelDir = ""
     private runtimeDir = ""
+    private audioQueue = new LiveAudioQueue((data, skippedSamples) => {
+        if (this.child) this.post(this.child, { type: "audio", data, skippedSamples })
+    })
 
     constructor(
         options: SttEngineOptions,
@@ -70,6 +74,7 @@ export class NemotronTranscriber {
     async stop() {
         this.stopped = true
         this.clearStallTimer()
+        this.audioQueue.clear()
 
         const { child } = this
         this.child = null
@@ -99,7 +104,8 @@ export class NemotronTranscriber {
 
     pushAudio(buffer: Uint8Array) {
         if (this.child) {
-            this.post(this.child, { type: "audio", data: buffer })
+            if (this.engine === "whisper") this.audioQueue.push(buffer)
+            else this.post(this.child, { type: "audio", data: buffer })
             return true
         }
         if (!this.fallback) return false
@@ -119,10 +125,13 @@ export class NemotronTranscriber {
         }
 
         this.child = child
+        this.audioQueue.clear()
         this.lastWorkerMessageAt = Date.now()
         this.armStallWatchdog()
 
-        child.on("message", (msg: NemotronWorkerResponse) => this.handleWorkerMessage(msg))
+        child.on("message", (msg: NemotronWorkerResponse) => {
+            if (this.child === child) this.handleWorkerMessage(msg)
+        })
         child.on("exit", (code) => {
             if (this.child !== child) return
             this.child = null
@@ -162,6 +171,9 @@ export class NemotronTranscriber {
         this.lastWorkerMessageAt = Date.now()
 
         const handlers: Record<string, () => void> = {
+            "audio-ready": () => {
+                if (this.engine === "whisper") this.audioQueue.acknowledge()
+            },
             segment: () => message.type === "segment" && this.onSegment(message.segment),
             interim: () => message.type === "interim" && this.onInterim?.(message.text),
             ready: () => this.readyResolve?.(true),

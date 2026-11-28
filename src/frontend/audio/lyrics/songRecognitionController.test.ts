@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { get } from "svelte/store"
+vi.mock("./songRecognition.worker?worker&inline", () => ({
+    default: function () {
+        return new Worker("fixture")
+    }
+}))
 vi.mock("../../IPC/main", () => ({ requestMain: vi.fn(async () => undefined) }))
 vi.mock("../../stores", async () => {
     const { writable } = await import("svelte/store")

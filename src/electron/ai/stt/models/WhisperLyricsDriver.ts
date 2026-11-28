@@ -14,6 +14,12 @@ export class WhisperLyricsDriver implements TranscriptionDriver {
         const sherpa = this.options.sherpa || loadSherpa(this.options.runtimeDir)
         this.recognizer = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: 16000, featureDim: 80 }, modelConfig: { whisper: { encoder: path.join(this.options.modelDir, "medium-encoder.int8.onnx"), decoder: path.join(this.options.modelDir, "medium-decoder.int8.onnx"), language: this.options.language || "en", task: "transcribe", tailPaddings: 300 }, tokens: path.join(this.options.modelDir, "medium-tokens.txt"), numThreads: 2, provider: "cpu" }, decodingMethod: "greedy_search" })
     }
+    skipAudio(samples: number) {
+        if (samples <= 0 || this.stopped) return
+        this.pending = new Float32Array(0)
+        this.totalSamples += samples
+        this.lastDecodeSample = this.totalSamples
+    }
     pushAudio(buffer: Uint8Array) {
         if (this.stopped) return
         const samples = int16ToFloat32(buffer)

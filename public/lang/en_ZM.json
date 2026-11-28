@@ -1496,7 +1496,7 @@
         "section_trigger_action": "Trigger action when navigating presentation to a section",
         "rss": "RSS",
         "txt": "TXT",
-        "auto_lyrics_recognize": "Suggest songs from live transcription",
+        "auto_lyrics_recognize": "Detect songs from live audio",
         "auto_lyrics_follow_heading": "Follow a taught arrangement",
         "auto_lyrics_recognition_error": "Song suggestions could not start. Turn song suggestions off and on to retry.",
         "auto_lyrics_recognition_setup": "Enable AI transcription and choose its microphone and model to listen. Songs are suggested for review; they are not projected automatically.",
@@ -1504,7 +1504,11 @@
         "auto_lyrics_recognition_listening": "Listening for lyrics",
         "auto_lyrics_recognition_songs": "songs with searchable lyrics",
         "auto_lyrics_recognition_open": "Open song",
-        "auto_lyrics_recognition_possible_slide": "Possible slide"
+        "auto_lyrics_recognition_possible_slide": "Possible slide",
+        "auto_lyrics_live_hint": "Listen for songs in your library and suggest lyric slides. No project or teaching recording is required. Uses the same microphone as scripture detection.",
+        "auto_lyrics_live_delay": "Whisper is recommended for singing. It gathers audio before recognizing words, so suggestions may be delayed.",
+        "auto_lyrics_shared_engine": "One recognition engine and microphone are shared by song and scripture detection.",
+        "auto_lyrics_suggested_song": "Suggested song"
     },
     "gpu": {
         "no_acceleration": "Graphics acceleration is unavailable",

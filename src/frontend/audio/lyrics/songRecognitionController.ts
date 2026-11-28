@@ -1,4 +1,5 @@
 import { get, writable, type Unsubscriber } from "svelte/store"
+import SongRecognitionWorker from "./songRecognition.worker?worker&inline"
 import { ai, aiSttStatus, activeProject, categories, projects, shows, showsCache, sttTempDisabled, textCache } from "../../stores"
 import { Main } from "../../../types/IPC/Main"
 import { requestMain } from "../../IPC/main"
@@ -28,7 +29,7 @@ class SongRecognitionController {
         this.stop()
         if (!enabled) return
         try {
-            const worker = (this.worker = new Worker(new URL("./songRecognition.worker.ts", import.meta.url), { type: "module" }))
+            const worker = (this.worker = new SongRecognitionWorker())
             worker.onmessage = (event) => {
                 if (this.worker !== worker || event.data.revision !== this.revision) return
                 const message = event.data

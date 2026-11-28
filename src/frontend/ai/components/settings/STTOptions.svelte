@@ -3,10 +3,13 @@
     import type { EngineStatus } from "../../../../types/ai/Ai"
     import { requestMain } from "../../../IPC/main"
     import { AudioMicrophone } from "../../../audio/audioMicrophone"
+    import { onMount } from "svelte"
+    import MaterialButton from "../../../components/inputs/MaterialButton.svelte"
+    import T from "../../../components/helpers/T.svelte"
     import Title from "../../../components/input/Title.svelte"
     import MaterialDropdown from "../../../components/inputs/MaterialDropdown.svelte"
     import Tip from "../../../components/main/Tip.svelte"
-    import { ai, mediaDownloads } from "../../../stores"
+    import { activePopup, ai, mediaDownloads, popupData } from "../../../stores"
     import { MicCapture } from "../../../audio/micCapture"
     import { resolveSttEngine } from "../../stt/stt"
 
@@ -24,10 +27,12 @@
     // STATUS
 
     let status: EngineStatus | null = null
-    $: if (selectedEngine) getStatus()
-    async function getStatus() {
-        const result = await requestMain(Main.AI_GET_STATUS, { engineId: selectedEngine })
-        status = result?.[selectedEngine] || null
+    $: if (selectedEngine) getStatus(selectedEngine)
+    onMount(getMicrophones)
+    async function getStatus(engine = selectedEngine) {
+        const result = await requestMain(Main.AI_GET_STATUS, { engineId: engine })
+        if (engine !== selectedEngine) return
+        status = result?.[engine] || null
 
         if (status?.ready) getMicrophones()
     }
@@ -55,31 +60,26 @@
         })
     }
 
-    // const sttEngines = {
-    //     nemotron: { label: "Nemotron" }
-    // }
+    const engineOptions = [
+        { value: "lyrics-whisper", label: "Whisper medium" },
+        { value: "nemotron", label: "Nemotron" }
+    ]
     $: selectedEngine = $ai.stt?.engine || resolveSttEngine()
 </script>
 
 <Title label="ai.transcription" icon="microphone" />
+<MaterialDropdown label="ai.engine" options={engineOptions} value={selectedEngine} on:change={(event) => updateValue("engine", event.detail)} />
+<Tip type="info" value="settings.auto_lyrics_shared_engine" />
 
-<!-- Currently not needed as there's just one engine -->
-<!-- <InputRow>
-    <MaterialButton
-        title="titlebar.edit"
-        icon="edit"
-        style="width: 100%;"
-        on:click={() => {
-            popupData.set({ mode: "transcription" })
-            activePopup.set("ai_model_manager")
-        }}
-    >
-        <T id="ai.engine" />: <span style="font-weight: bold;">{sttEngines[selectedEngine]?.label}</span>
-    </MaterialButton>
-</InputRow> -->
+<MaterialButton
+    icon="edit"
+    on:click={() => {
+        popupData.set({ mode: "transcription" })
+        activePopup.set("ai_model_manager")
+    }}
+>
+    <T id="ai.engine" />: {selectedEngine === "lyrics-whisper" ? "Whisper medium" : "Nemotron"}
+</MaterialButton>
 
-{#if status?.ready}
-    <MaterialDropdown label="midi.input" options={microphones} value={options.micDeviceId || ""} on:change={(e) => updateValue("micDeviceId", e.detail)} />
-{:else}
-    <Tip type="warning" value={status?.error || "No model available."} />
-{/if}
+<MaterialDropdown label="midi.input" options={microphones} value={options.micDeviceId || ""} on:change={(e) => updateValue("micDeviceId", e.detail)} />
+{#if !status?.ready}<Tip type="warning" value={status?.error || "No model available."} />{/if}

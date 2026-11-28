@@ -4,9 +4,11 @@ The product listens to live microphone or mixer audio and suggests songs and mat
 
 ## Run in the app
 
-Choose the microphone or mixer input in AI transcription settings, install/select the local recognition model, and enable transcription. Open Auto Lyrics and enable **Suggest songs from live transcription**. Suggestions appear in Auto Lyrics and the expanded transcription panel. **Open song** opens a candidate for operator review.
+Open **Settings → Smart**, enable Smart assistance, choose the shared recognition engine and microphone, and enable **Detect songs from live audio** beside the scripture options. If the selected model is missing, model setup opens so it can be downloaded. A compact song suggestion appears above the listening indicator even when its panel is closed. Full suggestions also appear in Smart settings, Auto Lyrics and the expanded transcription panel. **Open song** opens a candidate for operator review. No audience output is changed by recognition.
 
-Whisper medium is an optional local model download of approximately 950 MB. It uses the existing native sherpa-onnx runtime, pinned int8 weights and SHA-256 verification. Nemotron remains available. Whisper microphone capture starts after model loading completes.
+There is one active recognizer for both scripture and songs. Switching the engine stops the previous session before starting the selected one. Enabling Auto Lyrics preserves an explicit engine selection and recommends Whisper for a fresh setup. Nemotron remains selectable for speech. Model choice affects the recognition speed and accuracy of both detectors. Scripture book/chapter/verse accuracy with Whisper has not yet been benchmarked on the church recordings.
+
+Whisper medium is an optional local model download of approximately 950 MB. It uses the existing native sherpa-onnx runtime, pinned int8 weights and SHA-256 verification. Nemotron remains available. Whisper microphone capture starts after model loading completes. Both drivers use upstream's optional platform runtime download; the app no longer assumes the native package is bundled.
 
 Recognition searches all indexed, text-bearing songs in the local library, including custom song-icon categories. Opening a project can help select between similar versions of the identified song and applies project layout overrides. It does not whitelist that project's songs. With no project, matching uses the library show and its active layout. A URL alone does not add song lyrics to the library or supply recognition evidence.
 
@@ -30,7 +32,17 @@ Slide matching uses native active layouts, child slides and project layout overr
 
 Unicode normalization and word segmentation avoid an English-only index design. English singing is the initial acoustic evaluation target. The recognition engine language setting controls the recognizer; it does not establish quality across supported app languages.
 
-Only finalized live events enter the index. Live results expire twelve seconds after receipt, with stale worker replies and deleted shows rejected. Development audio replays use source-audio timestamps and do not open a microphone or interact with audience outputs.
+Only finalized live events enter the index. Live results expire twelve seconds after receipt, with stale worker replies and deleted shows rejected. Live Whisper uses acknowledged audio blocks and keeps at most twelve seconds waiting for a busy recognizer. When overloaded, older queued samples are dropped and the driver advances its source clock, rather than slowly replaying the entire service. Pausing, disabling or changing inputs invalidates stale startup results. Missing-model recovery retries when the download finishes. Development audio replays use source-audio timestamps and do not open a microphone or interact with audience outputs.
+
+## Development integration
+
+The branch includes both origin/dev and upstream/dev through FreeShow 1.6.8-beta.6 (upstream 043eca5f). Whisper now uses the optional native runtime introduced upstream. Production recognition workers are bundled inline with an explicit worker CSP so they load from Electron file URLs. The shared microphone adapter accepts both legacy raw PCM and upstream's buffer/level packet format.
+
+## Live microphone verification
+
+A Linux Electron smoke test enabled detection through Smart settings and fed the actual Jesus Paid It All excerpt through Chromium's simulated microphone. It exercised AudioWorklet PCM capture, IPC, the native Whisper 2.0.1 runtime, the production worker and the full snapshotted church library, with no project selected. The app suggested I hear the Savior say and its first verse slide, including the compact suggestion card with the transcription panel closed. This confirms that microphone-to-suggestion flow on this excerpt. Windows device capture, long-service accuracy and scripture book/chapter/verse accuracy still need field validation.
+
+The merged branch passes all 240 unit tests, frontend production bundling and the Electron TypeScript build. The repository-wide Svelte check reports 199 errors outside the changed files. Recorded excerpts remain development fixtures; there is no recording-import flow in the product.
 
 ## Evidence and remaining limits
 

@@ -16,6 +16,18 @@ const sherpa = {
 }
 import { WhisperLyricsDriver } from "./WhisperLyricsDriver"
 describe("singing recognizer audio windows", () => {
+    it("advances source time and discards a partial window when overloaded audio is skipped", async () => {
+        const onSegment = vi.fn()
+        const driver = new WhisperLyricsDriver({ modelDir: "/models", sherpa, onSegment, onError: () => {} })
+        await driver.start()
+        const block = new Uint8Array(3200)
+        new Int16Array(block.buffer).fill(1000)
+        for (let i = 0; i < 10; i++) driver.pushAudio(block)
+        driver.skipAudio(32000)
+        for (let i = 0; i < 120; i++) driver.pushAudio(block)
+        expect(onSegment).toHaveBeenCalledWith(expect.objectContaining({ startMs: 3000, endMs: 15000 }))
+        await driver.stop()
+    })
     it("uses the pinned local ONNX files, bounded decode options and causal audio timestamps", async () => {
         h.lengths = []
         h.options = []

@@ -2,7 +2,7 @@ import { get, writable } from "svelte/store"
 import { Main } from "../../../types/IPC/Main"
 import { MicCapture } from "../../audio/micCapture"
 import { requestMain, sendMain } from "../../IPC/main"
-import { ai } from "../../stores"
+import { ai, aiSttStatus } from "../../stores"
 
 export const audioLevelStore = writable<number>(0.0)
 
@@ -92,6 +92,7 @@ export class SpeechToText {
                 onError: (err) => {
                     console.error("[AI STT]", err)
                     this.emitAudioLevel(0)
+                    aiSttStatus.set({ state: "error", message: "Microphone input stopped. Check the input and resume listening." })
                 }
             })
         } catch (_) {
