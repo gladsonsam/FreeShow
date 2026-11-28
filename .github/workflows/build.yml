@@ -1,31 +1,75 @@
 name: Build
 on:
-  workflow_dispatch:
+    workflow_dispatch:
+        inputs:
+            windows_installer:
+                description: Build an unsigned Windows installer artifact without publishing a release
+                type: boolean
+                default: false
 
 jobs:
-  build:
-    runs-on: ${{ matrix.os }}
+    build:
+        if: ${{ !inputs.windows_installer }}
+        runs-on: ${{ matrix.os }}
 
-    strategy:
-      matrix:
-        os:
-          [
-            windows-latest,
-            macos-latest,
-            ubuntu-latest
-          ]
+        strategy:
+            matrix:
+                os: [windows-latest, macos-latest, ubuntu-latest]
 
-    steps:
-      - name: Check out Git repository
-        uses: actions/checkout@v5
+        steps:
+            - name: Check out Git repository
+              uses: actions/checkout@v5
 
-      - name: Install Node.js and NPM
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
+            - name: Install Node.js and NPM
+              uses: actions/setup-node@v5
+              with:
+                  node-version: 22
 
-      - name: Install dependencies
-        run: npm ci
+            - name: Install dependencies
+              run: npm ci
 
-      - name: Build app
-        run: npm run build
+            - name: Build app
+              run: npm run build
+
+    windows_installer:
+        if: ${{ inputs.windows_installer }}
+        runs-on: windows-2022
+        permissions:
+            contents: read
+        env:
+            CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        steps:
+            - uses: actions/checkout@v5
+            - uses: actions/setup-node@v5
+              with:
+                  node-version: 22
+            - name: Install dependencies
+              run: npm ci
+            - name: Prepare production configuration
+              run: node scripts/prepareDevelopmentBuild.js prepare
+            - name: Build frontend
+              run: npm run build:frontend:prod
+            - name: Build servers
+              run: npm run build:servers:prod
+            - name: Build Electron
+              run: npm run build:electron:prod
+            - name: Prepare normal FreeShow branding
+              run: node scripts/prepareDevelopmentBuild.js package
+            - name: Package installer without publishing
+              run: npx electron-builder --win nsis --x64 --config config/building/electron-builder.development.json --publish never
+            - name: Record installer checksum and revision
+              shell: pwsh
+              run: |
+                  $installer = Get-ChildItem dist/FreeShow-*-x64.exe | Select-Object -First 1
+                  if (-not $installer) { throw 'Installer was not produced' }
+                  $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                  "$hash  $($installer.Name)" | Set-Content dist/SHA256SUMS.txt
+                  '${{ github.sha }}' | Set-Content dist/SOURCE-COMMIT.txt
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: FreeShow-auto-lyrics-windows-x64
+                  path: |
+                      dist/FreeShow-*-x64.exe
+                      dist/SHA256SUMS.txt
+                      dist/SOURCE-COMMIT.txt
+                  if-no-files-found: error
