@@ -68,10 +68,10 @@ export class SpeechToText {
     }
 
     private static async createEngine(engine: string, options: SttEngineOptions): Promise<{ transcriber: SttEngine } | { error: string }> {
-        if (engine === "nemotron") {
-            const status = await LocalModelManager.getStatus("nemotron")
+        if (engine === "nemotron" || engine === "lyrics-whisper") {
+            const status = await LocalModelManager.getStatus(engine)
             if (!status.ready) return { error: status.error || "Nemotron could not be initialized" }
-            return { transcriber: new NemotronTranscriber({ ...options }, this.onSegment, this.onError, this.onInterim) }
+            return { transcriber: new NemotronTranscriber({ ...options }, this.onSegment, this.onError, this.onInterim, engine === "lyrics-whisper" ? "whisper" : "nemotron") }
         }
 
         console.error(`Unknown STT engine: ${engine}`)

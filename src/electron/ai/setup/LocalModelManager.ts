@@ -23,6 +23,7 @@ const BIN_DIR = path.join(app.getPath("userData"), "bin")
 export class LocalModelManager {
     private static getManager(engineId: string) {
         // require lazily to avoid circular imports when models import these helpers
+        if (engineId === "lyrics-whisper") return require("./models/lyricsWhisper").LyricsWhisperSetupManager
         if (engineId === "nemotron") return require("./models/nemotron").NemotronSetupManager
         return null
     }
@@ -55,9 +56,9 @@ export class LocalModelManager {
             return { ready: await manager.verifyModel?.(modelPath), localPath: modelPath }
         }
 
-        if (engineId === "nemotron") {
+        if (engineId === "nemotron" || engineId === "lyrics-whisper") {
             if (manager.isPlatformSupported && !manager.isPlatformSupported()) {
-                return { ready: false, unsupported: true, error: "Nemotron transcription is not supported on Intel Mac" }
+                return { ready: false, unsupported: true, error: "This local transcription engine is not supported on Intel Mac" }
             }
             const modelDir = this.getModelDir(engineId)
             const integrity = await manager.checkIntegrity(modelDir)
@@ -79,7 +80,7 @@ export class LocalModelManager {
         if (!manager) return false
         if (manager.isPlatformSupported && !manager.isPlatformSupported()) return false
 
-        const outputFolder = engineId === "nemotron" ? this.getModelDir(engineId) : this.getEngineDir(engineId)
+        const outputFolder = engineId === "nemotron" || engineId === "lyrics-whisper" ? this.getModelDir(engineId) : this.getEngineDir(engineId)
         createFolder(outputFolder)
 
         const result = await manager.downloadEngine(outputFolder)
@@ -110,7 +111,7 @@ export class LocalModelManager {
     static deleteModel = (engineId: string, modelId: string) => this.removePath(this.getModelPath(engineId, modelId))
     static deleteEngine = (engineId: string) => this.removePath(this.getEngineDir(engineId), true)
 
-    private static ENGINES = ["nemotron"]
+    private static ENGINES = ["nemotron", "lyrics-whisper"]
     static async getDownloadedBinFiles() {
         const files = this.ENGINES.map((engineFolder) => {
             const filePath = path.join(BIN_DIR, engineFolder)

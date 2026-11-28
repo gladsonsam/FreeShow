@@ -9,6 +9,9 @@ export interface LyricCandidate {
     title: string
     excerpt: string
     score: number
+    currentScore?: number
+    contextScore?: number
+    slide?: import("./lyricSlides").LyricSlideMatch | null
 }
 const wordSegmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "word" }) : null
 export function lyricWords(text: string): string[] {

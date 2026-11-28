@@ -1,3 +1,4 @@
+import { receiveAudioReplay } from "../audio/lyrics/audioFileReplay"
 import { get } from "svelte/store"
 import type { ContentProviderId } from "../../electron/contentProviders/base/types"
 import type { ToMainSendPayloads } from "../../types/IPC/ToMain"
@@ -631,5 +632,6 @@ export const mainResponses: MainResponses = {
 
     // AI
     [ToMain.AI_STATUS]: (data) => aiSttStatus.set(data),
+    [ToMain.AUTO_LYRICS_REPLAY]: (data) => receiveAudioReplay(data),
     [ToMain.AI_TRANSCRIPT]: (data) => Transcript.push(data)
 }

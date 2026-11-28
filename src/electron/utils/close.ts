@@ -1,3 +1,4 @@
+import { AudioLyricsReplayManager } from "../ai/stt/AudioLyricsReplayManager"
 import { app, ipcMain, powerSaveBlocker } from "electron"
 import { mainWindow, powerSaveBlockerId, resetMainWindow } from ".."
 import { Main } from "../../types/IPC/Main"
@@ -34,6 +35,7 @@ export async function exitApp() {
 
     dialogClose = false
 
+    AudioLyricsReplayManager.stop()
     SpeechToText.stop()
 
     RtmpStreamer.stopAll()

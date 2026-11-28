@@ -1,5 +1,8 @@
 import { get, writable, type Unsubscriber } from "svelte/store"
-import { ai, aiSttStatus, categories, shows, sttTempDisabled, textCache } from "../../stores"
+import { ai, aiSttStatus, activeProject, categories, projects, shows, showsCache, sttTempDisabled, textCache } from "../../stores"
+import { Main } from "../../../types/IPC/Main"
+import { requestMain } from "../../IPC/main"
+import { lyricSlides, matchLyricSlide } from "./lyricSlides"
 import type { LyricCandidate, LyricDocument } from "./songRecognition"
 
 export const songRecognition = writable<{ status: "off" | "indexing" | "listening" | "error"; count: number; candidates: LyricCandidate[] }>({ status: "off", count: 0, candidates: [] })
@@ -11,12 +14,15 @@ class SongRecognitionController {
     private revision = 0
     private request = 0
     private documents: LyricDocument[] | null = null
+    private preferredIds: string[] = []
+    private latestText = ""
+    private latestAudioMs = 0
     private queryAt = 0
     private ready = false
     private busy = false
     private dirty = true
     private pending: string | null = null
-    private parts: { text: string; at: number }[] = []
+    private parts: { text: string; at: number; audioMs: number }[] = []
     configure(enabled: boolean) {
         if (enabled === !!this.worker) return
         this.stop()
@@ -38,6 +44,7 @@ class SongRecognitionController {
                     this.busy = false
                     if (!this.dirty && this.pending === null && message.request === this.request && this.canListen() && Date.now() - this.queryAt < 12000) {
                         songRecognition.update((s) => ({ ...s, candidates: message.candidates }))
+                        void this.resolveSlides(message.candidates, message.transcript || "", message.request, worker, message.revision)
                         this.clearExpiry()
                         this.expiry = setTimeout(() => this.clearCandidates(), Math.max(0, 12000 - (Date.now() - this.queryAt)))
                     }
@@ -60,6 +67,8 @@ class SongRecognitionController {
                 textCache.subscribe(invalidate),
                 shows.subscribe(invalidate),
                 categories.subscribe(invalidate),
+                activeProject.subscribe(invalidate),
+                projects.subscribe(invalidate),
                 ai.subscribe(() => {
                     if (!this.canListen()) this.resetInput()
                 }),
@@ -74,17 +83,20 @@ class SongRecognitionController {
             this.fail()
         }
     }
-    receive(part: { text: string; interim?: boolean; glue?: boolean }) {
+    receive(part: { text: string; interim?: boolean; glue?: boolean; endMs?: number }) {
         if (!this.worker || !this.canListen() || part.interim) return
         const now = Date.now()
         const text = part.text.trim()
-        if (!text) {
-            this.resetInput()
-            return
-        }
-        this.parts = this.parts.filter((p) => now - p.at < 8000)
-        if (part.glue && this.parts.length) this.parts[this.parts.length - 1].text += text
-        else this.parts.push({ text, at: now })
+        if (!text) return
+        const audioMs = part.endMs ?? now
+        this.parts = this.parts.filter((p) => audioMs - p.audioMs >= 0 && audioMs - p.audioMs < 30000)
+        if (part.glue && this.parts.length) {
+            this.parts[this.parts.length - 1].text += text
+            this.parts[this.parts.length - 1].at = now
+            this.parts[this.parts.length - 1].audioMs = audioMs
+        } else this.parts.push({ text, at: now, audioMs })
+        this.latestText = this.parts[this.parts.length - 1].text
+        this.latestAudioMs = audioMs
         this.pending = this.parts
             .map((p) => p.text)
             .join(" ")
@@ -108,16 +120,21 @@ class SongRecognitionController {
                 if (!show || category?.isArchive || (show.category !== "song" && category?.icon !== "song") || typeof text !== "string" || !text.trim()) return []
                 return [{ id, title: show.name, text }]
             })
-            if (this.documents && documents.length === this.documents.length && documents.every((doc, i) => doc.id === this.documents![i].id && doc.title === this.documents![i].title && doc.text === this.documents![i].text)) {
+            const preferredIds = (get(projects)[get(activeProject) || ""]?.shows || [])
+                .map((entry) => entry.id)
+                .filter((id): id is string => typeof id === "string")
+                .sort()
+            if (preferredIds.join("\n") === this.preferredIds.join("\n") && this.documents && documents.length === this.documents.length && documents.every((doc, i) => doc.id === this.documents![i].id && doc.title === this.documents![i].title && doc.text === this.documents![i].text)) {
                 this.flush()
                 return
             }
             this.documents = documents
+            this.preferredIds = preferredIds
             this.ready = false
             this.busy = true
             this.revision++
             songRecognition.update((s) => ({ ...s, status: "indexing", candidates: [] }))
-            this.worker.postMessage({ type: "index", documents, revision: this.revision })
+            this.worker.postMessage({ type: "index", documents, preferredIds, revision: this.revision })
             return
         }
         if (!this.ready || this.pending === null || !this.canListen()) return
@@ -129,7 +146,26 @@ class SongRecognitionController {
         const text = this.pending
         this.pending = null
         this.busy = true
-        this.worker.postMessage({ type: "query", text, revision: this.revision, request: ++this.request })
+        this.worker.postMessage({ type: "query", text, transcript: this.latestText, audioMs: this.latestAudioMs, revision: this.revision, request: ++this.request })
+    }
+    private async resolveSlides(candidates: LyricCandidate[], transcript: string, request: number, worker: Worker, revision: number) {
+        if (!transcript) return
+        const resolved = await Promise.all(
+            candidates.map(async (candidate) => {
+                try {
+                    const metadata = get(shows)[candidate.id]
+                    if (!metadata) return { ...candidate, slide: null }
+                    const cached = get(showsCache)[candidate.id]
+                    const response = cached ? null : await requestMain(Main.SHOW, { id: candidate.id, name: metadata.name })
+                    const show = cached || response?.content?.[1]
+                    const override = get(projects)[get(activeProject) || ""]?.shows?.find((entry) => entry.id === candidate.id)?.layout
+                    return { ...candidate, slide: show ? matchLyricSlide(transcript, lyricSlides(show, override || show.settings?.activeLayout)) : null }
+                } catch (_) {
+                    return { ...candidate, slide: null }
+                }
+            })
+        )
+        if (this.worker === worker && revision === this.revision && request === this.request && !this.dirty && this.pending === null && this.canListen() && Date.now() - this.queryAt < 12000) songRecognition.update((s) => ({ ...s, candidates: resolved }))
     }
     private clearExpiry() {
         if (this.expiry) clearTimeout(this.expiry)
@@ -141,6 +177,7 @@ class SongRecognitionController {
     }
     private resetInput() {
         this.parts = []
+        this.worker?.postMessage({ type: "reset", revision: this.revision })
         this.pending = null
         this.request++
         this.clearCandidates()
@@ -157,6 +194,7 @@ class SongRecognitionController {
         if (this.indexTimer) clearTimeout(this.indexTimer)
         this.indexTimer = null
         this.documents = null
+        this.preferredIds = []
         this.ready = false
         this.busy = false
         this.dirty = true

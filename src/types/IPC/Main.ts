@@ -189,6 +189,8 @@ export enum Main {
     AI_LISTEN_START = "AI_LISTEN_START",
     AI_LISTEN_STOP = "AI_LISTEN_STOP",
     AI_AUDIO_DATA = "AI_AUDIO_DATA",
+    AUTO_LYRICS_REPLAY_START = "AUTO_LYRICS_REPLAY_START",
+    AUTO_LYRICS_REPLAY_STOP = "AUTO_LYRICS_REPLAY_STOP",
     AI_GET_STATUS = "AI_GET_STATUS",
     AI_SETUP = "AI_SETUP",
     AI_SET_KEY = "AI_SET_KEY",
@@ -302,6 +304,7 @@ export interface MainSendPayloads {
     [Main.AI_GET_MODELS]: { providerId: AIProviderId }
     [Main.AI_LISTEN_START]: { engine: string; engineOptions: SttEngineOptions }
     [Main.AI_AUDIO_DATA]: { buffer: Uint8Array }
+    [Main.AUTO_LYRICS_REPLAY_START]: import("../AutoLyricsReplay").AudioLyricsReplayRequest
     [Main.AI_GET_STATUS]: { engineId?: string; modelId?: string; customPath?: string } | undefined
     [Main.AI_SETUP]: AiSetupOptions
     [Main.AI_SET_KEY]: { providerId: AIProviderId; key: string }
@@ -414,6 +417,7 @@ export interface MainReturnPayloads {
     // AI
     [Main.AI_GET_BIN]: Promise<{ path: string; name: string; size: number }[]>
     [Main.AI_LISTEN_START]: Promise<{ started: boolean; error?: string }>
+    [Main.AUTO_LYRICS_REPLAY_START]: Promise<{ sessionId?: string; error?: string }>
     [Main.AI_GET_STATUS]: Promise<{ [key: string]: EngineStatus }>
     [Main.AI_SETUP]: Promise<boolean>
     [Main.AI_SET_KEY]: Promise<boolean>

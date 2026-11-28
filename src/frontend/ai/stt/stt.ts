@@ -22,6 +22,18 @@ export class SpeechToText {
     static async enable() {
         const operationId = ++this.sessionToken
 
+        // A large singing model can take time to load. Do not queue microphone audio
+        // from that loading period and then present it as if it were current.
+        if (resolveSttEngine() === "lyrics-whisper") {
+            const started = await this.restartEngine(operationId)
+            if (operationId !== this.sessionToken) return { ok: false, aborted: true }
+            if (!started.ok) return started
+            const captured = await this.restartCapture(operationId)
+            if (operationId !== this.sessionToken) return { ok: false, aborted: true }
+            if (!captured.ok) sendMain(Main.AI_LISTEN_STOP)
+            return captured
+        }
+
         const captured = await this.restartCapture(operationId)
         if (operationId !== this.sessionToken) {
             this.stopCapture()
@@ -48,7 +60,7 @@ export class SpeechToText {
         const engine = resolveSttEngine()
         const engineOptions = get(ai)?.stt?.engineOptions?.[engine] || {}
 
-        const result = await requestMain(Main.AI_LISTEN_START, { engine, engineOptions }, undefined, 60000)
+        const result = await requestMain(Main.AI_LISTEN_START, { engine, engineOptions }, undefined, engine === "lyrics-whisper" ? 180000 : 60000)
 
         if (token !== this.sessionToken) return { ok: false, aborted: true }
         if (!result?.started) return { ok: false, error: result?.error }

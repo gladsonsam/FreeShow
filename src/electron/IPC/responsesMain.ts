@@ -1,3 +1,4 @@
+import { AudioLyricsReplayManager } from "../ai/stt/AudioLyricsReplayManager"
 import * as Sentry from "@sentry/electron/main"
 import type { BrowserWindow, DesktopCapturerSource } from "electron"
 import { app, desktopCapturer, screen, shell, systemPreferences } from "electron"
@@ -284,6 +285,8 @@ export const mainResponses: MainResponses = {
     [Main.AI_LISTEN_START]: (data) => SpeechToText.listen(data.engine, data.engineOptions),
     [Main.AI_LISTEN_STOP]: () => SpeechToText.stop(),
     [Main.AI_AUDIO_DATA]: (data) => SpeechToText.pushAudio(data.buffer),
+    [Main.AUTO_LYRICS_REPLAY_START]: (data) => AudioLyricsReplayManager.start(data),
+    [Main.AUTO_LYRICS_REPLAY_STOP]: () => AudioLyricsReplayManager.stop(),
     [Main.AI_GET_STATUS]: (data) => aiGetModelStatus(data),
     [Main.AI_SETUP]: (data) => aiHandleLocalSetup(data),
     [Main.AI_SET_KEY]: (data) => setAiKey(data),

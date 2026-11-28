@@ -10,7 +10,7 @@
     import { mediaDownloads } from "../../../stores"
     import { newToast } from "../../../utils/common"
 
-    const engine = "nemotron"
+    export let engine = "nemotron"
 
     // STATUS
 
@@ -28,7 +28,7 @@
     // DOWNLOADS
 
     // the whole multi-file download reports under one stable "nemotron" key
-    $: modelDownload = $mediaDownloads.get("nemotron")
+    $: modelDownload = $mediaDownloads.get(engine)
     $: isModelDownloading = modelDownloadStarted || modelDownload?.status === "downloading"
 
     function getPercent(download: { progress: number; total: number } | undefined) {
@@ -43,19 +43,19 @@
         if (isModelDownloading) return
         modelDownloadStarted = true
 
-        await requestMain(Main.AI_SETUP, { action: "download", engineId: "nemotron" }, undefined, 60 * 60 * 1000)
+        await requestMain(Main.AI_SETUP, { action: "download", engineId: engine }, undefined, 60 * 60 * 1000)
         modelDownloadStarted = false
 
         getStatus()
     }
 
     // function cancelDownload() {
-    //     sendMain(Main.AI_SETUP, { action: "cancel", engineId: "nemotron" })
+    //     sendMain(Main.AI_SETUP, { action: "cancel", engineId: engine })
     //     modelDownloadStarted = false
     // }
 
     // function deleteModel() {
-    //     sendMain(Main.AI_SETUP, { action: "delete", engineId: "nemotron" })
+    //     sendMain(Main.AI_SETUP, { action: "delete", engineId: engine })
     //     setTimeout(getStatus, 200)
     // }
 </script>
@@ -65,7 +65,7 @@
         <Loader />
     </div>
 {:else if status.unsupported}
-    <Tip type="warning" value={status.error} />
+    <Tip type="warning" value={status.error || "This local model is unsupported on this computer."} />
 {:else if !status.ready}
     <MaterialButton variant="outlined" icon="download" disabled={isModelDownloading} style="flex: 1;" on:click={downloadModel}>
         <T id="cloud.replace" />{getPercent(modelDownload)}

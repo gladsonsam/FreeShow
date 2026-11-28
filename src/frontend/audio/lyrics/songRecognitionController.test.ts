@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { get } from "svelte/store"
+vi.mock("../../IPC/main", () => ({ requestMain: vi.fn(async () => undefined) }))
 vi.mock("../../stores", async () => {
     const { writable } = await import("svelte/store")
-    return { ai: writable({ enabled: true }), aiSttStatus: writable({ state: "listening" }), sttTempDisabled: writable(false), categories: writable({}), shows: writable({}), textCache: writable({}) }
+    return { activeProject: writable(null), projects: writable({}), showsCache: writable({}), ai: writable({ enabled: true }), aiSttStatus: writable({ state: "listening" }), sttTempDisabled: writable(false), categories: writable({}), shows: writable({}), textCache: writable({}) }
 })
-import { ai, aiSttStatus, categories, shows, sttTempDisabled, textCache } from "../../stores"
+import { ai, aiSttStatus, categories, shows, showsCache, sttTempDisabled, textCache } from "../../stores"
 import { songRecognition, songRecognitionController } from "./songRecognitionController"
 class FakeWorker {
     static latest: FakeWorker
@@ -44,6 +45,7 @@ describe("song recognition worker lifecycle", () => {
         sttTempDisabled.set(false)
         categories.set({ song: { name: "Songs", icon: "song" }, imported: { name: "Imported", icon: "song" } } as any)
         shows.set({ song: { name: "Song", category: "song" }, imported: { name: "Imported", category: "imported" }, sermon: { name: "Sermon", category: "converted" } } as any)
+        showsCache.set({})
         textCache.set({ song: "He wont fail", imported: "Other lyrics here", sermon: "Sermon text" })
         songRecognitionController.configure(true)
     })
@@ -91,6 +93,17 @@ describe("song recognition worker lifecycle", () => {
         vi.advanceTimersByTime(150)
         expect(worker.messages.at(-1).type).toBe("index")
         expect(worker.messages.at(-1).documents).toEqual([])
+    })
+    it("resolves live candidates to native layout slides using the same audio matcher", async () => {
+        showsCache.set({ song: { settings: { activeLayout: "layout" }, slides: { chorus: { items: [{ type: "text", lines: [{ text: [{ value: "He wont fail" }] }] }] } }, layouts: { layout: { slides: [{ id: "chorus" }] } } } } as any)
+        const worker = ready()
+        songRecognitionController.receive({ text: "He wont fail", endMs: 12000 })
+        const job = worker.messages.at(-1)
+        worker.reply({ type: "result", revision: job.revision, request: job.request, transcript: "He wont fail", candidates: [{ id: "song", title: "Song", score: 0.8, excerpt: "He wont fail" }] })
+        await Promise.resolve()
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(get(songRecognition).candidates[0].slide).toMatchObject({ id: "chorus", layoutId: "layout", index: 0 })
     })
     it("keeps the index when only usage metadata changes and clears suggestions on capture failure", () => {
         const worker = ready()

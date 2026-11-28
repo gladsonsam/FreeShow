@@ -12,6 +12,8 @@ export async function aiGetModelStatus(data?: { engineId?: string; modelId?: str
     const status: Record<string, EngineStatus> = {}
     const { engineId: id, modelId = "", customPath } = data || {}
 
+    if (id === "lyrics-whisper") status["lyrics-whisper"] = await LocalModelManager.getStatus("lyrics-whisper")
+
     if (!id || id === "nemotron") status.nemotron = await LocalModelManager.getStatus("nemotron", modelId, customPath)
 
     if (!id || id === "ollama") {

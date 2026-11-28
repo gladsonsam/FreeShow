@@ -1,0 +1,76 @@
+// Runs the production streaming decoder against a real recording. No microphone, outputs,
+// model downloads, enhancement, cached transcripts, or whole-file lookahead in recognition.
+import { spawn } from "node:child_process"
+import { setImmediate as yieldTurn } from "node:timers/promises"
+import { NemotronDriver } from "./models/NemotronDriver"
+import { WhisperLyricsDriver } from "./models/WhisperLyricsDriver"
+import type { TranscriberSegment } from "./sttHelper"
+export interface AudioReplayOptions {
+    file: string
+    modelDir: string
+    ffmpeg?: string
+    language?: string
+    signal?: AbortSignal
+    onSegment: (segment: TranscriberSegment, processedMs: number) => void
+    engine?: "nemotron" | "whisper"
+    onProgress?: (processedMs: number) => void
+}
+export async function replayAudioFile(options: AudioReplayOptions) {
+    let processedMs = 0
+    let driverError = ""
+    const optionsForDriver = {
+        modelDir: options.modelDir,
+        language: options.language || "en",
+        decodeLanguage: options.language || "en",
+        onSegment: (segment: TranscriberSegment) => options.onSegment(segment, processedMs),
+        onError: (error: string) => {
+            driverError = error
+        }
+    }
+    const driver = options.engine === "whisper" ? new WhisperLyricsDriver(optionsForDriver) : new NemotronDriver(optionsForDriver)
+    await driver.start()
+    const process = spawn(options.ffmpeg || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", options.file, "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
+    let stderr = ""
+    process.stderr.on("data", (data) => {
+        stderr = (stderr + data.toString()).slice(-4000)
+    })
+    const completion = new Promise<void>((resolve, reject) => {
+        process.once("error", reject)
+        process.once("close", (code) => (code === 0 ? resolve() : reject(new Error(options.signal?.aborted ? "Replay cancelled" : `Audio decoder failed (${code}): ${stderr}`))))
+    })
+    // Install a rejection handler immediately while consuming stdout.
+    void completion.catch(() => {})
+    const cancel = () => process.kill()
+    options.signal?.addEventListener("abort", cancel, { once: true })
+    let remainder = Buffer.alloc(0)
+    let blocks = 0
+    try {
+        if (options.signal?.aborted) throw new Error("Replay cancelled")
+        for await (const chunk of process.stdout) {
+            remainder = Buffer.concat([remainder, chunk])
+            while (remainder.length >= 3200) {
+                if (options.signal?.aborted) throw new Error("Replay cancelled")
+                const block = remainder.subarray(0, 3200)
+                remainder = remainder.subarray(3200)
+                processedMs += 100
+                driver.pushAudio(block)
+                if (driverError) throw new Error(driverError)
+                if (++blocks % 10 === 0) options.onProgress?.(processedMs)
+                await yieldTurn()
+            }
+        }
+        await completion
+        if (remainder.length >= 2) {
+            processedMs += Math.floor(remainder.length / 2) / 16
+            driver.pushAudio(remainder.subarray(0, remainder.length - (remainder.length % 2)))
+        }
+        await driver.stop()
+        if (driverError) throw new Error(driverError)
+        options.onProgress?.(processedMs)
+        return { processedMs }
+    } finally {
+        options.signal?.removeEventListener("abort", cancel)
+        process.kill()
+        await driver.stop()
+    }
+}

@@ -1,7 +1,8 @@
 import path from "path"
 import type { SttEngineOptions } from "../../../../types/ai/AiSettings"
 import { LocalModelManager } from "../../setup/LocalModelManager"
-import type { TranscriberSegment } from "../sttHelper"
+import { WhisperLyricsDriver } from "./WhisperLyricsDriver"
+import type { TranscriptionDriver, TranscriberSegment } from "../sttHelper"
 import { NemotronDriver, type NemotronWorkerRequest, type NemotronWorkerResponse } from "./nemotronWorker"
 
 const WORKER_START_TIMEOUT = 30000
@@ -16,7 +17,7 @@ export class NemotronTranscriber {
     private onInterim?: (text: string) => void
 
     private child: Electron.UtilityProcess | null = null
-    private fallback: NemotronDriver | null = null
+    private fallback: TranscriptionDriver | null = null
     private stopped = false
 
     private readyResolve: ((ok: boolean) => void) | null = null
@@ -28,7 +29,13 @@ export class NemotronTranscriber {
     private restarting = false
     private modelDir = ""
 
-    constructor(options: SttEngineOptions, onSegment: (segment: TranscriberSegment) => void, onError: (message: string) => void, onInterim?: (text: string) => void) {
+    constructor(
+        options: SttEngineOptions,
+        onSegment: (segment: TranscriberSegment) => void,
+        onError: (message: string) => void,
+        onInterim?: (text: string) => void,
+        private engine: "nemotron" | "whisper" = "nemotron"
+    ) {
         this.options = options
         this.onSegment = onSegment
         this.onError = onError
@@ -36,18 +43,19 @@ export class NemotronTranscriber {
     }
 
     async start() {
-        this.modelDir = LocalModelManager.getModelDir("nemotron")
+        this.modelDir = LocalModelManager.getModelDir(this.engine === "whisper" ? "lyrics-whisper" : "nemotron")
         if (await this.startWorker()) return true
         if (this.startErrorMessage) throw new Error(this.startErrorMessage)
 
-        this.fallback = new NemotronDriver({
+        const driverOptions = {
             language: this.options.language || "en",
             decodeLanguage: this.options.language,
             modelDir: this.modelDir,
             onSegment: this.onSegment,
             onInterim: this.onInterim,
             onError: this.onError
-        })
+        }
+        this.fallback = this.engine === "whisper" ? new WhisperLyricsDriver(driverOptions) : new NemotronDriver(driverOptions)
         await this.fallback.start()
         return true
     }
@@ -116,13 +124,16 @@ export class NemotronTranscriber {
             if (!this.stopped) this.onError(`Nemotron transcription process exited unexpectedly (code ${code})`)
         })
 
-        this.post(child, { type: "start", language: this.options.language || "en", decodeLanguage: this.options.language, modelDir: this.modelDir })
+        this.post(child, { type: "start", engine: this.engine, language: this.options.language || "en", decodeLanguage: this.options.language, modelDir: this.modelDir })
 
         const ok = await new Promise<boolean>((resolve) => {
-            const timer = setTimeout(() => {
-                this.readyResolve = null
-                resolve(false)
-            }, WORKER_START_TIMEOUT)
+            const timer = setTimeout(
+                () => {
+                    this.readyResolve = null
+                    resolve(false)
+                },
+                this.engine === "whisper" ? 120000 : WORKER_START_TIMEOUT
+            )
             this.readyResolve = (value: boolean) => {
                 clearTimeout(timer)
                 this.readyResolve = null

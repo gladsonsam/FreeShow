@@ -31,7 +31,8 @@
         <div class="candidate">
             <div>
                 <strong>{candidate.title}</strong>
-                <p>{candidate.excerpt}</p>
+                {#if candidate.slide}<p><T id="settings.auto_lyrics_audio_possible_slide" /> {candidate.slide.index + 1}{candidate.slide.ambiguous ? " · ?" : ""}</p>{/if}
+                <p>{candidate.slide?.text || candidate.excerpt}</p>
             </div>
             <MaterialButton on:click={() => open(candidate.id)}><T id="settings.auto_lyrics_recognition_open" /></MaterialButton>
         </div>
