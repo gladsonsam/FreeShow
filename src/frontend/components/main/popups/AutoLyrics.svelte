@@ -1,5 +1,4 @@
 <script lang="ts">
-    import AudioLyricsReplay from "./AudioLyricsReplay.svelte"
     import SongSuggestions from "./SongSuggestions.svelte"
     import { onDestroy, onMount } from "svelte"
     import { AudioMicrophone } from "../../../audio/audioMicrophone"
@@ -282,9 +281,6 @@
         </div>
     </div>
 {/if}
-
-<HRule title="settings.auto_lyrics_audio_heading" />
-<AudioLyricsReplay />
 
 <HRule title="settings.auto_lyrics_saved_songs" />
 

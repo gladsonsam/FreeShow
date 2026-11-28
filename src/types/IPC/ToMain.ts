@@ -24,7 +24,6 @@ export enum ToMain {
     // AI
     AI_STATUS = "AI_STATUS",
     AI_TRANSCRIPT = "AI_TRANSCRIPT",
-    AUTO_LYRICS_REPLAY = "AUTO_LYRICS_REPLAY",
     // Unified provider callbacks
     PROVIDER_CONNECT = "PROVIDER_CONNECT",
     PROVIDER_PROJECTS = "PROVIDER_PROJECTS",
@@ -43,7 +42,6 @@ export enum ToMain {
     RECEIVE_MIDI2 = "RECEIVE_MIDI2"
 }
 export interface ToMainSendPayloads {
-    [ToMain.AUTO_LYRICS_REPLAY]: import("../AutoLyricsReplay").AudioLyricsReplayUpdate
     [ToMain.ALERT]: string
     [ToMain.TOAST]: string
     [ToMain.MENU]: string

@@ -5,7 +5,7 @@ vi.mock("../../stores", async () => {
     const { writable } = await import("svelte/store")
     return { activeProject: writable(null), projects: writable({}), showsCache: writable({}), ai: writable({ enabled: true }), aiSttStatus: writable({ state: "listening" }), sttTempDisabled: writable(false), categories: writable({}), shows: writable({}), textCache: writable({}) }
 })
-import { ai, aiSttStatus, categories, shows, showsCache, sttTempDisabled, textCache } from "../../stores"
+import { activeProject, projects, ai, aiSttStatus, categories, shows, showsCache, sttTempDisabled, textCache } from "../../stores"
 import { songRecognition, songRecognitionController } from "./songRecognitionController"
 class FakeWorker {
     static latest: FakeWorker
@@ -43,6 +43,8 @@ describe("song recognition worker lifecycle", () => {
         ai.update((a) => ({ ...a, enabled: true }))
         aiSttStatus.set({ state: "listening" })
         sttTempDisabled.set(false)
+        activeProject.set(null)
+        projects.set({})
         categories.set({ song: { name: "Songs", icon: "song" }, imported: { name: "Imported", icon: "song" } } as any)
         shows.set({ song: { name: "Song", category: "song" }, imported: { name: "Imported", category: "imported" }, sermon: { name: "Sermon", category: "converted" } } as any)
         showsCache.set({})
@@ -54,9 +56,17 @@ describe("song recognition worker lifecycle", () => {
         vi.useRealTimers()
         vi.unstubAllGlobals()
     })
-    it("indexes custom song categories and excludes non-song presentations", () => {
+    it("indexes the full song library without an open project and excludes non-song presentations", () => {
         const worker = ready()
         expect(worker.messages[0].documents.map((d: any) => d.id)).toEqual(["song", "imported"])
+        expect(worker.messages[0].preferredIds).toEqual([])
+    })
+    it("uses project songs as arrangement preferences while still indexing other library songs", () => {
+        projects.set({ service: { shows: [{ id: "song" }] } } as any)
+        activeProject.set("service")
+        const worker = ready()
+        expect(worker.messages[0].documents.map((d: any) => d.id)).toEqual(["song", "imported"])
+        expect(worker.messages[0].preferredIds).toEqual(["song"])
     })
     it("keeps only the latest pending transcript and never publishes superseded work", () => {
         const worker = ready()

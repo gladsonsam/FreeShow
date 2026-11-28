@@ -1,12 +1,16 @@
-# Auto Lyrics audio recognition
+# Auto Lyrics live song recognition
 
-Auto Lyrics can process an MP3, M4A, WAV or another FFmpeg-supported recording locally and return timestamped song and native slide suggestions. The same song matcher also consumes live recognition events. Neither mode requires a teaching recording for each song.
+The product listens to live microphone or mixer audio and suggests songs and matching native lyric slides from the local FreeShow library. No project, selected song, reference performance or teaching pass is required for recognition. Recorded files are development fixtures, available only through the command-line replay harness.
 
 ## Run in the app
 
-Open Auto Lyrics using the microphone button beside the output controls. Under **Identify songs and slides from a recording**, choose a file, recognition engine and language code, install the local model if needed, and select **Process recording**. Results show song titles, possible slide numbers and lyric text. Export preserves timestamps, song/show IDs, layout/slide IDs and alternatives. **Open song** opens the show for review. Processing a recording does not project its suggestions.
+Choose the microphone or mixer input in AI transcription settings, install/select the local recognition model, and enable transcription. Open Auto Lyrics and enable **Suggest songs from live transcription**. Suggestions appear in Auto Lyrics and the expanded transcription panel. **Open song** opens a candidate for operator review.
 
-Whisper medium is an optional local model download of approximately 950 MB. It uses the existing native sherpa-onnx runtime, pinned int8 weights and SHA-256 verification. Nemotron remains available. For live input, select Whisper medium in the AI model manager, then enable transcription and **Suggest songs from live transcription** in Auto Lyrics. Model loading completes before Whisper microphone capture starts.
+Whisper medium is an optional local model download of approximately 950 MB. It uses the existing native sherpa-onnx runtime, pinned int8 weights and SHA-256 verification. Nemotron remains available. Whisper microphone capture starts after model loading completes.
+
+Recognition searches all indexed, text-bearing songs in the local library, including custom song-icon categories. Opening a project can help select between similar versions of the identified song and applies project layout overrides. It does not whitelist that project's songs. With no project, matching uses the library show and its active layout. A URL alone does not add song lyrics to the library or supply recognition evidence.
+
+The recognition path currently relies on audible words. Instrumental melody-only detection is not implemented. Song suggestions do not automatically project slides. The separate Teach & Follow tracker has different requirements: it follows a selected, taught arrangement.
 
 ## Actual audio replay
 
@@ -24,14 +28,14 @@ Text-bearing songs in song-icon categories are searchable; archived categories a
 
 Slide matching uses native active layouts, child slides and project layout overrides. Repeated matching slides retain ambiguity and alternatives. A possible matching slide is not a verified ideal projection cue. Recognizer errors, shared refrains and duplicate arrangements can produce wrong songs or slides.
 
-Unicode normalization and word segmentation avoid an English-only index design. English singing is the initial acoustic evaluation target. The language input controls the recognizer; it does not establish quality across supported app languages.
+Unicode normalization and word segmentation avoid an English-only index design. English singing is the initial acoustic evaluation target. The recognition engine language setting controls the recognizer; it does not establish quality across supported app languages.
 
-Only finalized live events enter the index. Live results expire twelve seconds after receipt, with stale worker replies and deleted shows rejected. Audio-file runs use source-audio timestamps and separate utility processes. Cancelled or superseded file sessions cannot publish new results. Recording replay does not take over live microphone capture.
+Only finalized live events enter the index. Live results expire twelve seconds after receipt, with stale worker replies and deleted shows rejected. Development audio replays use source-audio timestamps and do not open a microphone or interact with audience outputs.
 
 ## Evidence and remaining limits
 
 Actual full October 23 and October 30 recordings have been processed through the production Nemotron driver and the full lyric corpus. That engine failed the three user-reviewed passages. Native Whisper replays of all three reviewed audio excerpts search the full corpus: Firm Foundation and I hear the Savior say rank first; We Fall Down ranks first at the musical-work level, while its alternate library record precedes the service arrangement. Slide predictions contain the reviewed phrases; the repeated We Fall Down chorus remains ambiguous. These previously reviewed excerpts are development examples, not an independent accuracy benchmark.
 
-An isolated Electron integration run imported the actual Jesus Paid It All clip through the UI, completed native inference and displayed I hear the Savior say with possible slide 1. That UI fixture contained three songs; the separate CLI audio runs used the full corpus. The long Whisper service runs exited with SIGTERM before EOF and are retained as partial runs, not full-service successes. No cause for that termination is established. Successful phrase/unit tests do not establish acoustic quality.
+A previous isolated Electron integration check completed native inference for the actual Jesus Paid It All clip and resolved I hear the Savior say with possible slide 1. Its recording-import UI has since been removed; recorded fixtures belong to the development CLI. The UI fixture contained three songs; the CLI audio runs used the full corpus. The long Whisper service runs exited with SIGTERM before EOF and are retained as partial runs, not full-service successes. No cause for that termination is established. Successful phrase/unit tests do not establish acoustic quality.
 
 Whisper windowing imposes at least a window of acquisition delay and additional CPU inference time. Recognition can lag live audio on slower computers. Unknown-song rejection, melody-only recognition, complete service boundaries and ideal slide timing remain unvalidated. No custom acoustic model has been trained, and no automatic projection is added by song recognition. The separate Teach & Follow arrangement tracker remains available.

@@ -76,8 +76,9 @@ async function startupMain() {
     // before storeSubscriber, so the signatures see every message
     setBeforeOutputSend(renderSignatureHook)
     storeSubscriber()
-    // enable auto lyrics detection if it was turned on (won't load the model unless enabled)
-    if (get(special).autoLyrics?.enabled) autoLyricsController.applySettings(get(special).autoLyrics)
+    // Restore live song recognition independently of the taught-arrangement follower.
+    const autoLyricsSettings = get(special).autoLyrics
+    if (autoLyricsSettings?.enabled || autoLyricsSettings?.recognizeSongs) autoLyricsController.applySettings(autoLyricsSettings)
     remoteListen()
 
     const hasProfiles = Object.keys(get(profiles)).filter((a) => a !== "admin").length > 0

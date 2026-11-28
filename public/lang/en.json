@@ -1554,15 +1554,7 @@
         "auto_lyrics_recognition_listening": "Listening for lyrics",
         "auto_lyrics_recognition_songs": "songs with searchable lyrics",
         "auto_lyrics_recognition_open": "Open song",
-        "auto_lyrics_audio_heading": "Identify songs and slides from a recording",
-        "auto_lyrics_audio_note": "Process a recording locally through the recognition engine. Results are suggestions with audio timestamps; the audience output is not changed.",
-        "auto_lyrics_audio_file": "Audio recording",
-        "auto_lyrics_audio_language": "Recognition language code",
-        "auto_lyrics_audio_model_wait": "Preparing or downloading the local recognition model…",
-        "auto_lyrics_audio_download": "Download local model (Whisper: approximately 950 MB)",
-        "auto_lyrics_audio_process": "Process recording",
-        "auto_lyrics_audio_export": "Export song and slide results",
-        "auto_lyrics_audio_possible_slide": "Possible slide"
+        "auto_lyrics_recognition_possible_slide": "Possible slide"
     },
     "gpu": {
         "no_acceleration": "Graphics acceleration is unavailable",
