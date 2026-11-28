@@ -121,12 +121,22 @@ import { newToast, setStatus, startAutosave } from "./common"
 import { syncDrive } from "./drive"
 import { autoDisableRemoteController, stopRemoteController } from "./remoteController"
 
+let savePromise: Promise<void> | null = null
+let resolveSave: (() => void) | null = null
+let pendingSave: { closeWhenFinished: boolean; customTriggers: SaveActions } | null = null
+
 export function save(closeWhenFinished = false, customTriggers: SaveActions = {}) {
     updateSyncedOutputs()
     startAutosave() // reset auto save timer
 
     // don't save again while saving
-    if (get(statusIndicator) === "saving") return
+    if (get(statusIndicator) === "saving") {
+        pendingSave = {
+            closeWhenFinished: !!(pendingSave?.closeWhenFinished || closeWhenFinished),
+            customTriggers: { ...pendingSave?.customTriggers, ...customTriggers }
+        }
+        return savePromise || Promise.resolve()
+    }
 
     console.info("SAVING...")
     if ((!customTriggers.autosave || !get(saved)) && !customTriggers.backup) {
@@ -248,8 +258,17 @@ export function save(closeWhenFinished = false, customTriggers: SaveActions = {}
     renamedShows.set([])
 
     if (customTriggers.backup) newToast("settings.backup_started")
-    // trigger toast before saving
-    setTimeout(() => sendMain(Main.SAVE, saveData))
+
+    return (savePromise = new Promise<void>((resolve) => {
+        const timer = setTimeout(() => resolveSave?.(), 10000)
+        resolveSave = () => {
+            clearTimeout(timer)
+            resolveSave = savePromise = null
+            resolve()
+        }
+
+        sendMain(Main.SAVE, saveData)
+    }))
 }
 
 export function getSyncedSettings(): { [key in SaveListSyncedSettings]: any } {
@@ -291,6 +310,16 @@ export function getSyncedSettings(): { [key in SaveListSyncedSettings]: any } {
 }
 
 export async function saveComplete({ closeWhenFinished, customTriggers }: { closeWhenFinished: boolean; customTriggers?: SaveActions }) {
+    resolveSave?.()
+
+    if (pendingSave) {
+        const next = pendingSave
+        pendingSave = null
+        setStatus("")
+        await save(next.closeWhenFinished || closeWhenFinished, next.customTriggers)
+        return
+    }
+
     const alreadySaved = get(saved)
     if (!closeWhenFinished) {
         if ((!customTriggers?.autosave || !alreadySaved) && !customTriggers?.backup) setStatus("saved", 1)
@@ -338,7 +367,7 @@ export function initializeClosing(skipPopup = false) {
     // don't save automatically if an error has happened in case it breaks something
     if (!skipPopup && (get(special).showClosePopup || get(errorHasOccurred))) activePopup.set("unsaved")
     // "saved" does not count for all minor changes, but should be fine
-    else if (get(saved)) saveComplete({ closeWhenFinished: true })
+    else if (get(saved) && get(statusIndicator) !== "saving") saveComplete({ closeWhenFinished: true })
     else save(true)
 }
 

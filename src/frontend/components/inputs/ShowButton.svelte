@@ -86,6 +86,8 @@
                 //     subicon = type
             } else if (type === "effect") {
                 iconID = "effects"
+            } else if (type === "player" && ($playerVideos[id]?.type === "website" || show.data?.type === "website")) {
+                iconID = "web"
             }
             // else if (type === "player") iconID = "live"
             else iconID = type
@@ -113,7 +115,9 @@
         if ($focusMode) {
             let inProject = $projects[$activeProject || ""]?.shows?.find((p) => p.id === id)
             if (inProject) {
-                activeFocus.set({ id, index: pos ?? undefined, type })
+                let focusData: any = { id, index: pos ?? undefined, type }
+                if (type === "player") focusData.data = show.data
+                activeFocus.set(focusData)
                 return
             } else {
                 focusMode.set(false)
@@ -123,6 +127,7 @@
         if (pos !== null) {
             newShow.index = pos
             if (type === "audio") newShow.name = show.name
+            else if (type === "player") newShow.data = show.data
             else if (type === "show") {
                 // async waiting for show to load
                 setTimeout(async () => {
@@ -236,6 +241,10 @@
 
         if (type === "player") {
             const player = $playerVideos[id] || show.data
+            if (player?.type === "website") {
+                thumbnailPath = player.thumbnail || ""
+                return
+            }
             if (player?.type === "youtube") {
                 thumbnailPath = `https://i.ytimg.com/vi/${player.id}/sddefault.jpg`
                 return

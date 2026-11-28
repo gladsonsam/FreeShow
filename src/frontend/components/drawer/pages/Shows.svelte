@@ -267,8 +267,8 @@
                 {/each}
             </div>
 
-            <!-- reload list when changing category -->
-            {#key active}
+            <!-- reload list when changing category or sort -->
+            {#key `${active}_${sortType}`}
                 <VirtualList items={filteredShows} let:item={show} activeIndex={!isSearching || $activeShow?.data?.searchInput ? filteredShows.findIndex((a) => a.id === $activeShow?.id) : -1}>
                     <SelectElem id="show_drawer" data={{ id: show.id }} shiftRange={filteredShows} draggable>
                         {#if !isSearching || show.match}
@@ -303,7 +303,7 @@
 
 <FloatingInputs onlyOne gradient>
     <div role="none" class="overflow-interact" on:click={(e) => createShow(e, true)}>
-        <MaterialButton icon="add" class="context #drawer_new_show" title="tooltip.show [Ctrl+N]" disabled={readOnly} on:click={createShow} white>
+        <MaterialButton id="newShowBtn" icon="add" class="context #drawer_new_show" title="tooltip.show [Ctrl+N]" disabled={readOnly} on:click={createShow} white>
             {#if !$labelsDisabled}<T id="new.show" />{/if}
         </MaterialButton>
     </div>

@@ -1,10 +1,9 @@
 <script lang="ts">
     import type { Item } from "../../../../types/Show"
-    import { activeEdit, activeShow, openToolsTab, os, outputs, showsCache, special, templates, variables } from "../../../stores"
+    import { activeEdit, activeShow, isOptimizedMode, openToolsTab, os, outputs, showsCache, templates, variables } from "../../../stores"
     import { startResizing } from "../../../utils/cursor"
     import { translateText } from "../../../utils/language"
     import { getAccess } from "../../../utils/profile"
-    import { isComposing } from "../../../utils/shortcuts"
     import { deleteAction } from "../../helpers/clipboard"
     import { isCroppedItem } from "../../helpers/cropping"
     import { history } from "../../helpers/history"
@@ -13,9 +12,9 @@
     import { isSlideLocked } from "../../helpers/show"
     import { createCSSVariables } from "../../helpers/showActions"
     import { getItemStyle, getStyles } from "../../helpers/style"
-    import { getShapeGuideStyle } from "../scripts/shapeOutside"
     import MaterialButton from "../../inputs/MaterialButton.svelte"
     import SlideItems from "../../slide/SlideItems.svelte"
+    import { getShapeGuideStyle } from "../scripts/shapeOutside"
     import EditboxCropping from "./EditboxCropping.svelte"
     import EditboxLines from "./EditboxLines.svelte"
     import EditboxPlain from "./EditboxPlain.svelte"
@@ -136,7 +135,6 @@
     function keydown(e: KeyboardEvent) {
         if (e.key === "Shift") isShiftPressed = true
 
-        if (isComposing(e)) return
         if (cropElem?.handleKeydown(e)) return
 
         if (e.key === "Escape") {
@@ -239,7 +237,7 @@
     // give CSS access to certain dynamic values
     $: cssVariables = createCSSVariables($variables)
 
-    const isOptimized = $special.optimizedMode
+    const isOptimized = $isOptimizedMode
     let previewCropType: "clip" | "ppt" = "clip"
     $: previewCropType = item?.cropping?.type === "ppt" ? "ppt" : "clip"
     $: previewItem = cropActive && item ? { ...item, cropping: { ...cropPreview, type: previewCropType } } : item

@@ -1,9 +1,9 @@
 <script lang="ts">
     import { onDestroy } from "svelte"
-    import { activePage, activeRecording, activeStyle, audioChannelsData, dictionary, outputs, rtmpStatus, selected, settingsTab, special, styles, templates, toggleOutputEnabled } from "../../../stores"
+    import { activePage, activeRecording, activeStyle, audioChannelsData, dictionary, outputs, rtmpStatus, selected, settingsTab, special, streamStats, styles, templates, toggleOutputEnabled } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import AudioMeter from "../../drawer/audio/AudioMeter.svelte"
-    import { isOutputRecording, stopMediaRecorder } from "../../drawer/live/recorder"
+    import { stopMediaRecorder } from "../../drawer/live/recorder"
     import { openDrawer } from "../../edit/scripts/edit"
     import Icon from "../../helpers/Icon.svelte"
     import T from "../../helpers/T.svelte"
@@ -186,8 +186,9 @@
     $: isLive = fullscreenOut?.rtmp ? fullscreenOut?.rtmpData?.streaming : fullscreenOut?.webrtcData?.streaming
     $: liveStartedAt = (fullscreenOut?.rtmp ? fullscreenOut?.rtmpData?.startedAt : fullscreenOut?.webrtcData?.startedAt) || 0
     $: liveUnhealthy = fullscreenOut?.rtmp && isLive && getUnhealthyDestinations(fullscreenOut?.rtmpData, $rtmpStatus[fullscreenId])?.length
+    $: liveStats = isLive ? $streamStats[fullscreenId] : null
 
-    $: isRec = isOutputRecording(fullscreenId)
+    $: isRec = !!$activeRecording?.outputs?.[fullscreenId]
     $: recStartedAt = $activeRecording?.outputs?.[fullscreenId]?.startedAt || $activeRecording?.startedAt || 0
 </script>
 
@@ -212,6 +213,14 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
                             <span class="stat-time">{formatDuration(now - liveStartedAt)}</span>
                         {/if}
                     </div>
+
+                    {#if liveStats}
+                        <div class="stat-badge stat-details">
+                            <span>{liveStats.fps} fps</span>
+                            <span class="stat-sep">·</span>
+                            <span>{liveStats.bitrate} kbps</span>
+                        </div>
+                    {/if}
                 {/if}
 
                 {#if isRec}
@@ -255,7 +264,7 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
                 <OutputPreviewLabel {output} outs={allEnabledOuts} />
             {/if}
 
-            <div class="previewContainer" style={outs.length > 1 && !fullscreen ? `border: 2px solid ${output?.color};` : ""}>
+            <div class="previewContainer" style={outs.length > 1 && gridColumns > 1 && !fullscreen ? `border: 2px solid ${output?.color};border-top: 0;` : ""}>
                 <PreviewOutput outputId={output.id} {disableTransitions} disabled={outs.length > 1 && !fullscreen && !output?.active} {fullscreen} />
 
                 <!-- BADGES (LIVE / REC) -->
@@ -273,7 +282,7 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
                             </div>
                         {/if}
 
-                        {#if isOutputRecording(output.id)}
+                        {#if $activeRecording?.outputs?.[output.id]}
                             <div class="badge rec" style="background-color: #b60707;">
                                 <MaterialButton style="padding: 2px 4px;min-height: 0;gap: 4px;" on:click={() => stopMediaRecorder(output.id)} title="actions.stop_recording">
                                     <Icon id="record" size={0.7} white />
@@ -412,6 +421,16 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
         font-family: monospace;
         font-size: 1.1em;
         letter-spacing: 0.5px;
+    }
+    .stat-details {
+        background-color: rgba(0, 0, 0, 0.72);
+        border: 1px solid var(--primary-lighter);
+        font-family: monospace;
+        font-weight: 500;
+        color: rgba(255, 255, 255, 0.9);
+    }
+    .stat-sep {
+        opacity: 0.45;
     }
 
     .resolution {

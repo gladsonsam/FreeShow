@@ -1,4 +1,5 @@
 import path from "path"
+import { loadSherpa } from "../../setup/sherpa-onnx"
 import type { DriverCallbacks, TranscriberSegment, TranscriptionDriver } from "../sttHelper"
 import { findRepeatedTail, isMusicAnnotation, segmentConfidence } from "../sttHelper"
 
@@ -10,7 +11,7 @@ const NEMOTRON_FILES = {
     vad: "silero_vad.onnx"
 } as const
 
-export type NemotronWorkerRequest = { type: "start"; engine?: "nemotron" | "whisper"; language?: string; decodeLanguage?: string; modelDir?: string } | { type: "audio"; data: Uint8Array } | { type: "stop" }
+export type NemotronWorkerRequest = { type: "start"; engine?: "nemotron" | "whisper"; language?: string; decodeLanguage?: string; modelDir?: string; runtimeDir?: string } | { type: "audio"; data: Uint8Array } | { type: "stop" }
 export type NemotronWorkerResponse = { type: "ready" } | { type: "segment"; segment: TranscriberSegment } | { type: "interim"; text: string } | { type: "error"; message: string } | { type: "stopped" } | { type: "alive" }
 
 const SAMPLE_RATE = 16000
@@ -38,7 +39,7 @@ interface Hypothesis {
     blanks: number
 }
 
-type NemotronOptions = DriverCallbacks & { language?: string; decodeLanguage?: string; modelDir?: string; sherpa?: any }
+type NemotronOptions = DriverCallbacks & { language?: string; decodeLanguage?: string; modelDir?: string; runtimeDir?: string; sherpa?: any }
 
 export class NemotronDriver implements TranscriptionDriver {
     private options: NemotronOptions
@@ -62,7 +63,7 @@ export class NemotronDriver implements TranscriptionDriver {
     async start(): Promise<void> {
         if (this.stopped) throw new Error("Driver already stopped")
 
-        const sherpa = this.options.sherpa || require("sherpa-onnx-node")
+        const sherpa = this.options.sherpa || loadSherpa(this.options.runtimeDir)
         const { modelDir } = this.options
         if (!modelDir) throw new Error("Nemotron model files are missing")
 

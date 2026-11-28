@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { DownloadManager } from "../DownloadManager"
+import { ensureSherpaRuntime, isSherpaPlatformSupported, isSherpaRuntimeReady } from "../sherpa-onnx"
 const REVISION = "8c31d28503847560985df21f90e14f0c736e075e"
 export const LYRICS_WHISPER_FILES = [
     { file: "medium-encoder.int8.onnx", sha256: "1c54582b4d829de0089f6cb63bbbdb3bf7555398bacaf855fbecf1a84dfd193e" },
@@ -9,10 +10,14 @@ export const LYRICS_WHISPER_FILES = [
 ]
 export class LyricsWhisperSetupManager {
     private static download = new DownloadManager("lyrics-whisper", "Auto Lyrics singing model")
+    static getDownloadManager() {
+        return this.download
+    }
     static isPlatformSupported() {
-        return !(process.platform === "darwin" && process.arch === "x64")
+        return isSherpaPlatformSupported()
     }
     static async checkIntegrity(directory: string): Promise<"ok" | "missing" | "outdated"> {
+        if (!isSherpaRuntimeReady(path.resolve(directory, "..", "..", "sherpa-onnx"))) return "missing"
         for (const file of LYRICS_WHISPER_FILES) {
             const target = path.join(directory, file.file)
             if (!fs.existsSync(target)) return "missing"
@@ -33,6 +38,11 @@ export class LyricsWhisperSetupManager {
             } catch (error) {
                 return this.download.reportError(this.download.errorMessage(error))
             }
+        }
+        try {
+            await ensureSherpaRuntime(path.resolve(directory, "..", "..", "sherpa-onnx"), this.download)
+        } catch (error) {
+            return this.download.reportError(`Failed to download recognition runtime: ${this.download.errorMessage(error)}`)
         }
         return this.download.reportComplete()
     }

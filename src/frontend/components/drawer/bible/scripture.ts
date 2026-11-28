@@ -26,12 +26,25 @@ import { checkName } from "../../helpers/show"
 
 const SCRIPTURE_API_URL = "https://api.churchapps.org/content/bibles"
 
+let hasChecked = false
+let customApiBibleKey: string = ""
+async function getCustomApiBibleKey() {
+    if (hasChecked) return customApiBibleKey
+
+    const customKey = await requestMain(Main.GET_CONFIG_DATA, { key: "customApiBibleKey" })
+    hasChecked = true
+    customApiBibleKey = customKey || ""
+    return customApiBibleKey
+}
+
 export async function getApiBiblesList() {
+    const customKey = await getCustomApiBibleKey()
+    const key = "*" // not needed here
     try {
-        return await ApiBiblesList("*", SCRIPTURE_API_URL)
+        return await ApiBiblesList(customKey || key, customKey ? "" : SCRIPTURE_API_URL)
     } catch (err) {
         console.error("Error loading API Bible:", err)
-        return await ApiBiblesList(getKey("bibleapi"))
+        return await ApiBiblesList(customKey ? key : getKey("bibleapi"), customKey ? SCRIPTURE_API_URL : "")
     }
 }
 
@@ -47,15 +60,16 @@ export async function loadJsonBible(id: string): Promise<BibleInstance | null> {
     const isApi = !!scriptureData?.api
 
     if (isApi) {
+        const customKey = await getCustomApiBibleKey()
         const key = getKey("bibleapi")
         const apiId = scriptureData?.id || id
         try {
-            const instance = await JsonBibleApi(key, apiId, SCRIPTURE_API_URL)
+            const instance = await JsonBibleApi(customKey || key, apiId, customKey ? "" : SCRIPTURE_API_URL)
             jsonBibleCache[id] = instance
             return instance
         } catch (err) {
             console.error("Error loading API Bible:", err)
-            const instance = await JsonBibleApi(key, apiId)
+            const instance = await JsonBibleApi(key, apiId, customKey ? SCRIPTURE_API_URL : "")
             jsonBibleCache[id] = instance
             return instance
         }
@@ -555,7 +569,7 @@ function splitContent(content: BibleContent[], perSlide: number): BibleContent[]
     // This uses the first translation as the authority for verse structure.
     const allVersesInOrder: { chapter: number | string; verse: number | string }[] = []
     if (content.length > 0) {
-        content[0].chapters.forEach((chapterNum, chapterIndex) => {
+        content[0].chapters?.forEach((chapterNum, chapterIndex) => {
             const chapterVerses = sortScriptureSelection(content[0].activeVerses[chapterIndex] || [])
             chapterVerses.forEach((verseNum) => {
                 allVersesInOrder.push({ chapter: chapterNum, verse: verseNum })
@@ -792,7 +806,7 @@ export async function getScriptureSlidesNew(data: any, onlyOne = false, disableR
 
     if (smartSplit) {
         const allVersesInOrder: { chapter: number | string; verse: number | string }[] = []
-        biblesContent[0].chapters.forEach((chapterNum, chapterIndex) => {
+        biblesContent[0].chapters?.forEach((chapterNum, chapterIndex) => {
             const chapterVerses = sortScriptureSelection(biblesContent[0].activeVerses[chapterIndex] || [])
             chapterVerses.forEach((verseNum) => {
                 allVersesInOrder.push({ chapter: chapterNum, verse: verseNum })
@@ -922,7 +936,7 @@ export async function getScriptureSlidesNew(data: any, onlyOne = false, disableR
             scriptureVerseContent[i][j] = []
 
             // Process verses from all chapters
-            bible.chapters.forEach((chapterNumber, chapterIndex) => {
+            bible.chapters?.forEach((chapterNumber, chapterIndex) => {
                 const versesText = bible.verses[chapterIndex] || {}
                 const chapterVerses = sortScriptureSelection(bible.activeVerses[chapterIndex] || [])
 
@@ -2119,7 +2133,7 @@ export function scriptureRangeSelect(e: any, currentlySelected: (number | string
         return allParts.length > 1 ? allParts : [newSelStr]
     }
 
-    currentlySelected = currentlySelected.map((id) => id.toString())
+    currentlySelected = (currentlySelected || []).map((id) => id.toString())
     newSelection = newSelection.toString()
 
     if (e.ctrlKey || e.metaKey) {

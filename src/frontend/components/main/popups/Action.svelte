@@ -5,14 +5,18 @@
     import { translateText } from "../../../utils/language"
     import { imageExtensions } from "../../../values/extensions"
     import CreateAction from "../../actions/CreateAction.svelte"
+    import HidValues from "../../actions/HidValues.svelte"
     import MidiValues from "../../actions/MidiValues.svelte"
     import { actionData } from "../../actions/actionData"
     import type { API_midi } from "../../actions/api"
     import { customActionActivations } from "../../actions/customActivation"
+    import { hidInListen } from "../../actions/hid"
     import { convertOldMidiToNewAction, defaultMidiActionChannels, midiInListen } from "../../actions/midi"
+    import DragItemWrapper from "../../helpers/DragItemWrapper.svelte"
     import Icon from "../../helpers/Icon.svelte"
     import T from "../../helpers/T.svelte"
-    import { clone, keysToID, moveToPos, sortByName } from "../../helpers/array"
+    import { clone, keysToID, sortByName } from "../../helpers/array"
+    import { createDragReorder } from "../../helpers/dragReorder"
     import { history } from "../../helpers/history"
     import { convertImagePathToIcon } from "../../helpers/media"
     import { getLayoutRef, updateCachedShows } from "../../helpers/show"
@@ -63,8 +67,15 @@
         loaded = true
     }
 
-    // saveSlide(true)
-    onDestroy(removeEmptyAction)
+    onDestroy(() => {
+        if (saveTimeout) {
+            clearTimeout(saveTimeout)
+            saveTimeout = null
+            stopUpdate = false
+            saveAction()
+        }
+        removeEmptyAction()
+    })
     function removeEmptyAction(actionId = "") {
         let ref = getLayoutRef()
         let indexes = $popupData.index !== undefined ? [$popupData.index] : $popupData.indexes
@@ -141,6 +152,7 @@
         }
 
         action[key] = value
+        action = action
     }
     function updateAction(key: string, value: string) {
         if (!value) {
@@ -154,6 +166,15 @@
             return a
         })
     }
+
+    const dragReorder = createDragReorder((fromIndices, toIndex) => {
+        action.triggers = dragReorder.getReorderedList(action.triggers, fromIndices, toIndex)
+        action = action
+    })
+    const { dragOverIndex, draggedIndices } = dragReorder
+
+    $: displayTriggers = dragReorder.getReorderedList<string>(action.triggers || [], $draggedIndices, $dragOverIndex)
+    $: isPlaceholderActive = $dragOverIndex !== null
 
     let autoActionName = ""
     function changeAction(e, index = -1) {
@@ -179,14 +200,6 @@
             if (!action.name) action.name = actionId
             if (!action.actionValues) action.actionValues = {}
             action.actionValues[actionId] = e.detail.actionValue
-            return
-        }
-
-        // move up action id
-        if (actionId === "move_up") {
-            if (index === undefined) return
-            action.triggers = moveToPos(action.triggers, index, index - 1)
-            action = action
             return
         }
 
@@ -287,6 +300,7 @@
             })
 
             midiInListen()
+            hidInListen()
         } else if ($activeShow) {
             // WIP move this from show to action
             let showMidi = _show().get("midi") || {}
@@ -508,6 +522,8 @@
                         <MaterialDropdown label={specificActivations[customActivation]?.name} options={getSpecificActivation(customActivation)} value={specificActivation} on:change={(e) => updateValue("specificActivation", `${customActivation}__${e.detail}`)} />
                     {:else if customActivation === "midi_signal_received"}
                         <MidiValues value={clone(action.midi || actionMidi)} firstActionId={action.triggers?.[0]} on:change={(e) => updateValue("midi", e)} simple />
+                    {:else if customActivation === "hid_input"}
+                        <HidValues value={clone(action.hid || {})} on:change={(e) => updateValue("hid", e)} simple />
                     {/if}
                 </div>
             </InputRow>
@@ -527,10 +543,12 @@
 
             <!-- multiple actions -->
             <div class="actions">
-                {#each action.triggers as actionId, i}
-                    {#key actionId}
-                        <CreateAction mainId={id} {actionId} existingActions={action.triggers} actionValue={action.actionValues?.[actionId]} actionNameIndex={i + 1} on:change={(e) => changeAction(e, i)} on:choose={() => (actionSelector = { id: actionId, index: i })} {mode} choosePopup />
-                    {/key}
+                {#each displayTriggers as actionId, i (actionId)}
+                    {@const isPlaceholder = isPlaceholderActive && $draggedIndices.some((dIdx) => actionId === action.triggers[dIdx])}
+
+                    <DragItemWrapper index={i} controller={dragReorder} {isPlaceholder} handleOnly>
+                        <CreateAction mainId={id} {actionId} existingActions={action.triggers} actionValue={action.actionValues?.[actionId]} actionNameIndex={i + 1} on:change={(e) => changeAction(e, i)} on:choose={() => (actionSelector = { id: actionId, index: i })} {mode} choosePopup isDragging={$draggedIndices.length > 0} />
+                    </DragItemWrapper>
                 {/each}
                 {#if !action.triggers?.length || addTrigger}
                     <CreateAction actionId="" existingActions={action.triggers || []} on:change={changeAction} on:choose={() => (actionSelector = { id: "" })} {mode} choosePopup />

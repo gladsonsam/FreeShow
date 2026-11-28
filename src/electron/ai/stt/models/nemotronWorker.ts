@@ -20,6 +20,7 @@ if (parentPort) {
                     language: data.language,
                     decodeLanguage: data.decodeLanguage,
                     modelDir: data.modelDir,
+                    runtimeDir: data.runtimeDir,
                     onSegment: (segment: import("../sttHelper").TranscriberSegment) => post({ type: "segment", segment }),
                     onInterim: (text: string) => post({ type: "interim", text }),
                     onError: (message: string) => post({ type: "error", message })

@@ -75,8 +75,7 @@ export function convertText({ name = "", origin = "", category = null, text, noF
 
     function extractMetaLine(line: string, delimiter: ":" | "=") {
         const idx = line.indexOf(delimiter)
-        if (idx <= 0) return false
-        if (delimiter === ":" && isHeaderLine(line, true)) return false
+        if (!isMetadataKey(line, delimiter)) return false
 
         const key = line.slice(0, idx).trim()
         const val = line.slice(idx + 1).trim()
@@ -189,6 +188,15 @@ export function convertText({ name = "", origin = "", category = null, text, noF
     return { id: showId, show }
 }
 
+export function isMetadataKey(line: string, delimiter: ":" | "=") {
+    const idx = line.indexOf(delimiter)
+    if (idx <= 0) return false
+    if (delimiter === ":" && isHeaderLine(line, true)) return false
+
+    const key = line.slice(0, idx).trim()
+    return !!key && !/[\d\s]/.test(key)
+}
+
 export function trimNameFromString(text: string) {
     if (!text?.length) return ""
 
@@ -280,7 +288,7 @@ export function isHeaderLine(line: string, isFirstLineOfGroup: boolean = true): 
     // Bracket headers like [Verse] or [Intro]
     if (/^\[[^\]]+\]$/.test(trimmed)) {
         const inner = trimmed.slice(1, -1).trim()
-        if (inner === "|" || inner === "/" || inner.includes("|") || CHORD_EXACT_REGEX.test(inner)) return false
+        if (inner === "|" || inner === "/" || inner.includes("|") || CHORD_EXACT_REGEX.test(inner) || /^#\d+/.test(inner)) return false
         return true
     }
 

@@ -205,9 +205,22 @@ export function mergeCustomFonts(systemFontOptions: DropdownOptions, customFonts
 function filePathToURL(filePath: string) {
     if (!filePath || /^file:\/\//i.test(filePath)) return filePath
 
-    let fileUrl = filePath.replace(/\\/g, "/").replace(/\0/g, "")
-    if (/^[A-Za-z]:\//.test(fileUrl)) fileUrl = "/" + fileUrl
-    return "file://" + encodeURI(fileUrl)
+    // normalize all backslashes to forward slashes, and clear null bytes
+    let cleanPath = filePath.replace(/\\/g, "/").replace(/\0/g, "")
+
+    // don't encode the ":" in Windows drive letters ("C:/")
+    let drivePrefix = ""
+    const driveMatch = cleanPath.match(/^([A-Za-z]:)(\/|$)/)
+    if (driveMatch) {
+        drivePrefix = driveMatch[1] + "/"
+        cleanPath = cleanPath.substring(drivePrefix.length)
+    }
+
+    // encode each folder/file name
+    const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/")
+
+    const fullPath = drivePrefix + encodedPath
+    return "file:///" + fullPath.replace(/^\/+/, "")
 }
 
 export function loadCustomFonts(localFonts: CustomFont[]) {
@@ -218,13 +231,30 @@ export function loadCustomFonts(localFonts: CustomFont[]) {
     fonts.forEach(loadCustomFont)
 }
 
+const loadedCustomFonts = new Set<string>()
 export function loadCustomFont(font: CustomFont) {
+    const key = font.path || font.name
+    if (!key || loadedCustomFonts.has(key)) return false
+    loadedCustomFonts.add(key)
+
     const type = font.type
 
     if (type === undefined) return loadUnknownType(font)
     else if (type === "local") return loadLocalFont(font)
     else if (type === "google") return loadGoogleFont(font)
     return false
+}
+
+export function removeCustomFont(font: CustomFont) {
+    const key = font.path || font.name
+    if (!key) return
+
+    loadedCustomFonts.delete(key)
+    if (!font.name) return
+
+    const family = getFontName(font.name)
+    const fontsToRemove = Array.from(document.fonts).filter((f) => f.family === family)
+    fontsToRemove.forEach((f) => document.fonts.delete(f))
 }
 
 async function loadUnknownType(font: CustomFont) {

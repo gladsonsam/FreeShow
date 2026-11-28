@@ -1,8 +1,8 @@
 import { parentPort } from "worker_threads"
-import { ruleViolation } from "../utils/ruleCheck"
-import { RtmpStreamer, setRtmpNoticeListener, setRtmpStatusListener } from "../streaming/RtmpStreamer"
 import { BlackmagicSender } from "../blackmagic/BlackmagicSender"
 import { cardFrameBytes } from "../blackmagic/cardFormat"
+import { RtmpStreamer, setRtmpNoticeListener, setRtmpStatsListener, setRtmpStatusListener } from "../streaming/RtmpStreamer"
+import { ruleViolation } from "../utils/ruleCheck"
 import { FrameServer, type ServedFrame } from "./FrameServer"
 
 // Protocol-independent engine for the network sender workers (../ndi/ndiWorker, ../omt/omtWorker), which
@@ -383,14 +383,14 @@ function bgraToUyvy(bgra: Buffer, width: number, height: number): Buffer {
         let si = y * rowIn
         let di = y * rowOut
         for (let x = 0; x < width; x += 2) {
-            const b0 = bgra[si],
-                g0 = bgra[si + 1],
-                r0 = bgra[si + 2]
-            const b1 = bgra[si + 4],
-                g1 = bgra[si + 5],
-                r1 = bgra[si + 6]
-            let u = ((-43 * r0 - 85 * g0 + 128 * b0) >> 8) + 128
-            let v = ((128 * r0 - 107 * g0 - 21 * b0) >> 8) + 128
+            const b0 = bgra[si];
+                const g0 = bgra[si + 1];
+                const r0 = bgra[si + 2]
+            const b1 = bgra[si + 4];
+                const g1 = bgra[si + 5];
+                const r1 = bgra[si + 6]
+            const u = ((-43 * r0 - 85 * g0 + 128 * b0) >> 8) + 128
+            const v = ((128 * r0 - 107 * g0 - 21 * b0) >> 8) + 128
             out[di] = u < 0 ? 0 : u > 255 ? 255 : u // U
             out[di + 1] = (77 * r0 + 150 * g0 + 29 * b0) >> 8 // Y0 (0..255, no clamp needed)
             out[di + 2] = v < 0 ? 0 : v > 255 ? 255 : v // V
@@ -413,16 +413,16 @@ function bgraToUyva(bgra: Buffer, width: number, height: number): Buffer {
         let di = y * rowUyvy
         let ai = uyvySize + y * width
         for (let x = 0; x < width; x += 2) {
-            const b0 = bgra[si],
-                g0 = bgra[si + 1],
-                r0 = bgra[si + 2],
-                a0 = bgra[si + 3]
-            const b1 = bgra[si + 4],
-                g1 = bgra[si + 5],
-                r1 = bgra[si + 6],
-                a1 = bgra[si + 7]
-            let u = ((-43 * r0 - 85 * g0 + 128 * b0) >> 8) + 128
-            let v = ((128 * r0 - 107 * g0 - 21 * b0) >> 8) + 128
+            const b0 = bgra[si];
+                const g0 = bgra[si + 1];
+                const r0 = bgra[si + 2];
+                const a0 = bgra[si + 3]
+            const b1 = bgra[si + 4];
+                const g1 = bgra[si + 5];
+                const r1 = bgra[si + 6];
+                const a1 = bgra[si + 7]
+            const u = ((-43 * r0 - 85 * g0 + 128 * b0) >> 8) + 128
+            const v = ((128 * r0 - 107 * g0 - 21 * b0) >> 8) + 128
             out[di] = u < 0 ? 0 : u > 255 ? 255 : u // U
             out[di + 1] = (77 * r0 + 150 * g0 + 29 * b0) >> 8 // Y0
             out[di + 2] = v < 0 ? 0 : v > 255 ? 255 : v // V
@@ -437,30 +437,29 @@ function bgraToUyva(bgra: Buffer, width: number, height: number): Buffer {
     return out
 }
 
-function loadSharp() {
-    if (sharpModule === null) {
+function loadJpegTurbo() {
+    if (jpegTurboModule === null) {
         try {
-            sharpModule = require("sharp")
+            jpegTurboModule = require("@julusian/jpeg-turbo")
         } catch (err: any) {
-            sharpModule = false
+            jpegTurboModule = false
             console.error("stage JPEG encoder unavailable:", err.message)
         }
     }
-    return sharpModule || null
+    return jpegTurboModule || null
 }
 
 function encodeStageFrame(id: string, members: string[], rgba: Buffer, cfg: { width: number; height: number; quality: number; intervalMs: number }) {
-    const sharp = loadSharp()
-    if (!sharp || stageBusy.has(id)) return
+    const jpegTurbo = loadJpegTurbo()
+    if (!jpegTurbo || stageBusy.has(id)) return
     const now = Date.now()
     if (now - (stageLastAt[id] || 0) < cfg.intervalMs) return
     stageLastAt[id] = now
     stageBusy.add(id)
     // the frame buffer is recycled as soon as this returns, and the encode is asynchronous
     const owned = Buffer.from(rgba)
-    sharp(owned, { raw: { width: cfg.width, height: cfg.height, channels: 4 } })
-        .jpeg({ quality: cfg.quality })
-        .toBuffer()
+    jpegTurbo
+        .compress(owned, { format: jpegTurbo.FORMAT_RGBA, width: cfg.width, height: cfg.height, quality: cfg.quality })
         .then((jpeg: Buffer) => {
             port.postMessage({ type: "stageJpeg", id, members, jpeg, size: { width: cfg.width, height: cfg.height } })
         })
@@ -469,13 +468,12 @@ function encodeStageFrame(id: string, members: string[], rgba: Buffer, cfg: { wi
 }
 
 function encodeThumbFrame(id: string, rgba: Buffer, cfg: { width: number; height: number; quality: number }) {
-    const sharp = loadSharp()
-    if (!sharp || thumbBusy.has(id)) return
+    const jpegTurbo = loadJpegTurbo()
+    if (!jpegTurbo || thumbBusy.has(id)) return
     thumbBusy.add(id)
     const owned = Buffer.from(rgba)
-    sharp(owned, { raw: { width: cfg.width, height: cfg.height, channels: 4 } })
-        .jpeg({ quality: cfg.quality })
-        .toBuffer()
+    jpegTurbo
+        .compress(owned, { format: jpegTurbo.FORMAT_RGBA, width: cfg.width, height: cfg.height, quality: cfg.quality })
         .then((jpeg: Buffer) => {
             port.postMessage({ type: "thumbJpeg", id, jpeg, size: { width: cfg.width, height: cfg.height } })
         })
@@ -713,7 +711,7 @@ function bmdForget(outputId?: string) {
         bmdFeeds.delete(id)
     }
 }
-let sharpModule: any = null
+let jpegTurboModule: any = null
 let webrtcServer: FrameServer | null = null
 let previewServer: FrameServer | null = null
 let presentServer: FrameServer | null = null
@@ -766,9 +764,16 @@ async function captureAndSend(id: string, source: any, opts: { pipe?: number; si
     const activeMembers = membersAll.filter((m) => SENDERS[m]?.sender)
     // members may use different protocols: load each, skip members whose library is unavailable
     const libs: { [tag: string]: any } = {}
-    for (const m of activeMembers) {
-        const ad = SENDERS[m]!.adapter
-        if (!(ad.tag in libs)) libs[ad.tag] = await ad.load()
+    try {
+        for (const m of activeMembers) {
+            const ad = SENDERS[m]!.adapter
+            if (!(ad.tag in libs)) libs[ad.tag] = await ad.load()
+        }
+    } catch (err) {
+        console.error("Worker sender library load error:", err)
+        port.postMessage({ type: "releaseTexture", id, seq })
+        port.postMessage({ type: "captureDone", id, seq, failed: true })
+        return
     }
     const sendMembers = activeMembers.filter((m) => !!libs[SENDERS[m]!.adapter.tag])
     const hasSenders = sendMembers.length > 0
@@ -805,7 +810,7 @@ async function captureAndSend(id: string, source: any, opts: { pipe?: number; si
     // else the shared media sources it shows, held until the composite is recorded
     const mediaFrames = layerBuf ? [] : mediaFramesFor(id)
     const assigned = mediaAssigned[id]
-    const video = layerBuf ? { width: layer!.width, height: layer!.height, format: layer!.format, data: layerBuf.buf.subarray(0, layerBuf.bytes) } : mediaFrames.length ? { media: mediaFrames.map((m) => ({ handle: m.frame.handle, width: m.frame.width, height: m.frame.height, fit: 0, alpha: m.alpha })), fill: assigned!.fill } : null
+    const video = layerBuf ? { width: layer.width, height: layer.height, format: layer.format, data: layerBuf.buf.subarray(0, layerBuf.bytes) } : mediaFrames.length ? { media: mediaFrames.map((m) => ({ handle: m.frame.handle, width: m.frame.width, height: m.frame.height, fit: 0, alpha: m.alpha })), fill: assigned.fill } : null
     if (layerBuf) layerBuf.inUse = true
     for (const m of mediaFrames) m.frame.refs++
 
@@ -829,6 +834,7 @@ async function captureAndSend(id: string, source: any, opts: { pipe?: number; si
     if (framePbuf) heldBufs.push(framePbuf)
     heldBufs.push(...targetPbufs)
     const queued = new Set<PacerBuf>()
+    let failed = false
     try {
         let buffer: Buffer
         let scaled: Buffer | undefined
@@ -983,7 +989,8 @@ async function captureAndSend(id: string, source: any, opts: { pipe?: number; si
         }
 
         // RTMP: I420 or BGRA at the broadcast size; the engine holds one pacer ref until a newer frame replaces it
-        for (const m of rtmpMembers) {
+        // re-check isRunning() after the async readback in case rtmpUpdate arrived while readback was in flight
+        for (const m of Object.keys(opts.rtmpMembers || {}).filter((id) => RtmpStreamer.isRunning(id))) {
             const want = opts.rtmpMembers![m]
             const ti = targetBufs.findIndex((t) => t.width === want.width && t.height === want.height && (t.format === 4 || t.format === 0))
             const b = ti >= 0 ? targetBufs[ti] : main.format === 0 && main.width === want.width && main.height === want.height ? main : null
@@ -1105,6 +1112,7 @@ async function captureAndSend(id: string, source: any, opts: { pipe?: number; si
         if (tl) tl.enq = Date.now() // pacer enqueue complete (memcpy + fan-out done) — nonzero = clean path
     } catch (err) {
         console.error("Worker readback error:", err)
+        failed = true
     } finally {
         // buffers no member queued (error, or a target/main nobody used): return them to their pools
         for (const pb of heldBufs) {
@@ -1116,7 +1124,7 @@ async function captureAndSend(id: string, source: any, opts: { pipe?: number; si
         releaseTexture() // safety: ensure the texture is released even on error
         releaseReadbackSlot(id, slot)
         // frees this pipeline slot, so main may forward the next frame
-        port.postMessage({ type: "captureDone", id, seq, tl })
+        port.postMessage({ type: "captureDone", id, seq, tl, failed })
     }
 }
 
@@ -1240,6 +1248,7 @@ export function runSenderWorker(adapters: SenderAdapter[]) {
 
     // RTMP engine (RtmpBridge on main proxies it)
     setRtmpStatusListener((outputId, destinations) => port.postMessage({ type: "rtmpStatus", outputId, destinations }))
+    setRtmpStatsListener((outputId, stats) => port.postMessage({ type: "rtmpStats", outputId, stats }))
     setRtmpNoticeListener((message) => port.postMessage({ type: "rtmpNotice", message }))
     const rtmpStopWatch = new Set<string>()
     setInterval(() => {
@@ -1324,6 +1333,7 @@ export function runSenderWorker(adapters: SenderAdapter[]) {
             case "rtmpUpdate":
                 rtmpStopWatch.add(msg.outputId)
                 RtmpStreamer.update(msg.outputId, msg.config, msg.destinations, { ffmpegPath: msg.ffmpegPath, encoderId: msg.encoderId })
+                if (RtmpStreamer.isRunning(msg.outputId)) port.postMessage({ type: "rtmpReady", outputId: msg.outputId })
                 break
             case "rtmpStop":
                 rtmpStopWatch.delete(msg.outputId)

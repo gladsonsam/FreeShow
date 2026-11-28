@@ -5,7 +5,7 @@ import type { ProjectShowRef, ShowRef } from "../../../types/Projects"
 import type { LayoutRef, OutSlide, Slide } from "../../../types/Show"
 import { AudioPlayer } from "../../audio/audioPlayer"
 import { sendMain } from "../../IPC/main"
-import { activeFocus, activeProject, activeShow, focusMode, outLocked, outputs, outputSlideCache, projects, showsCache, special } from "../../stores"
+import { activeFocus, activeProject, activeShow, focusMode, outLocked, outputs, outputSlideCache, playerVideos, projects, showsCache, special } from "../../stores"
 import { playFolder, togglePlayingMedia } from "../../utils/shortcuts"
 import { openProjectItem } from "../show/project"
 import { clone } from "./array"
@@ -16,8 +16,17 @@ import { runActionId } from "../actions/actions"
 
 type Options = { isSpace: boolean; slideLayers: boolean; playNext: boolean }
 
+let lastAdvanceTime = 0
+let lastAdvanceSource = ""
+const ADVANCE_DEBOUNCE_DIFF_SOURCE_MS = 80
+
 export class OutputHelper {
-    static advanceOutputs(e: KeyboardEvent | "next" | "previous" = "next") {
+    static advanceOutputs(e: KeyboardEvent | "next" | "previous" = "next", source = typeof e === "string" ? "action" : "key") {
+        const now = Date.now()
+        if (lastAdvanceSource && lastAdvanceSource !== source && now - lastAdvanceTime < ADVANCE_DEBOUNCE_DIFF_SOURCE_MS) return
+        lastAdvanceTime = now
+        lastAdvanceSource = source
+
         getAllActiveOutputIds().forEach((id) => {
             if (typeof e === "string") this.advanceOutput(id, e === "next" ? "ArrowRight" : "ArrowLeft")
             else this.advanceOutput(id, e.key, { slideLayers: !e.altKey })
@@ -101,7 +110,7 @@ export class OutputHelper {
     // don't go to next if active is same as currently outputted video/audio
     private static toggleActiveMedia(outputId: string) {
         const outBg = this.getOut(outputId).background
-        if ((outBg?.type === "video" || outBg?.type === "player") && (outBg?.path || outBg?.id) === this.getActiveItem()?.id) {
+        if ((outBg?.type === "video" || (outBg?.type === "player" && get(playerVideos)[outBg?.id || ""]?.type !== "website")) && (outBg?.path || outBg?.id) === this.getActiveItem()?.id) {
             togglePlayingMedia()
             return true
         }
@@ -155,6 +164,7 @@ export class OutputHelper {
             if (!newItem) return
 
             activeFocus.set({ id: newItem.id, index: newIndex, type: newItem.type || "show" })
+            this.currentActiveShow = { time: 0, show: null }
 
             // play directly in focus mode
             if ((newItem.type || "show") === "show") {
@@ -294,9 +304,9 @@ export class OutputHelper {
             return (outBackground?.path || outBackground?.id) === item.id
         }
 
-        if (item.type === "overlay") {
-            const outOverlays = out.overlays || []
-            return outOverlays.includes(item.id || "")
+        if (item.type === "overlay" || item.type === "effect") {
+            const list = item.type === "effect" ? out.effects || [] : out.overlays || []
+            return list.includes(item.id || "")
         }
 
         if (item.type === "audio") {
@@ -533,9 +543,10 @@ export class OutputHelper {
         this.previousOutputted = null
         const out = this.getOut(outputId)
 
-        // Overlays
-        if (item.type === "overlay") {
-            setOutput("overlays", item.id, false, "", true)
+        // Overlays & Effects
+        if (item.type === "overlay" || item.type === "effect") {
+            const key = item.type === "effect" ? "effects" : "overlays"
+            setOutput(key, item.id, false, "", true)
             return
         }
 

@@ -2,10 +2,10 @@
     import { onDestroy, onMount, tick } from "svelte"
     import { uid } from "uid"
     import type { Item, Line } from "../../../../types/Show"
-    import { splitCustomDynamicValues } from "../../../show/slides"
-    import { activeEdit, activeShow, activeStage, overlays, redoHistory, refreshListBoxes, showsCache, special, stageShows, templates } from "../../../stores"
+    import { copySlideLayoutProperties, splitCustomDynamicValues } from "../../../show/slides"
+    import { activeEdit, activeShow, activeStage, isOptimizedMode, overlays, redoHistory, refreshListBoxes, showsCache, stageShows, templates } from "../../../stores"
     import { newToast } from "../../../utils/common"
-    import { getNormalizedKey, isComposing, isFormattingKey } from "../../../utils/shortcuts"
+    import { getNormalizedKey, isFormattingKey } from "../../../utils/shortcuts"
     import T from "../../helpers/T.svelte"
     import { clone } from "../../helpers/array"
     import { history } from "../../helpers/history"
@@ -140,8 +140,6 @@
     }
 
     function keydown(e: KeyboardEvent) {
-        if (isComposing(e)) return
-
         if (e.key === "Enter" && e.shiftKey) {
             // by default the browser contenteditable will add a <br> instead of our custom <span class="break"> when pressing SHIFT
             // so just prevent shift break!
@@ -224,6 +222,8 @@
         let slideIndex = slideRef.type === "child" ? slideRef.index + 1 : 0
         children = addToPos(children, [id], slideIndex)
         _show().slides([parentId]).set({ key: "children", value: children })
+
+        copySlideLayoutProperties(ref.showId || $activeShow?.id || "", slideRef, id)
 
         let parentIndex = slideRef.type === "child" ? slideRef.parent!.layoutIndex : slideRef.layoutIndex
         let parentsBefore = layoutRef.filter((a, i) => i < parentIndex && a.id === parentId)?.length
@@ -407,7 +407,7 @@
         }
 
         // chords rebuild one span per character whenever the size changes, so never run those per frame
-        if (chordsMode || lastMeasureDuration > SLOW_MEASURE_MS || $special.optimizedMode) {
+        if (chordsMode || lastMeasureDuration > SLOW_MEASURE_MS || $isOptimizedMode) {
             if (autosizeTimeout) clearTimeout(autosizeTimeout)
             autosizeTimeout = setTimeout(() => {
                 autosizeTimeout = null
@@ -664,7 +664,7 @@
     }
 
     function textElemKeydown(e: KeyboardEvent) {
-        if ((e.key === "Enter" || e.key === "Backspace" || e.key === "Delete") && !isComposing(e)) {
+        if (e.key === "Enter" || e.key === "Backspace" || e.key === "Delete") {
             recentKeyboardLineMutationAt = Date.now()
         }
 

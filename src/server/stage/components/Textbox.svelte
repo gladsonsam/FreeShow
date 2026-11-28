@@ -4,7 +4,7 @@
     import Button from "../../common/components/Button.svelte"
     import Icon from "../../common/components/Icon.svelte"
     import autosize, { getAutoSizeOptions } from "../../common/util/autosize"
-    import { createVirtualBreaks } from "../../common/util/show"
+    import { formatTextLines } from "../../common/util/show"
     import { getStyles } from "../../common/util/style"
     import { getDynamicValue, replaceDynamicValues } from "../helpers/show"
     import { getItemText } from "../helpers/textStyle"
@@ -48,6 +48,10 @@
     $: lineBg = item?.specialStyle?.lineBg
     $: lineStyleBox = lineGap ? `gap: ${lineGap}px;` : ""
     $: lineStyle = (lineRadius ? `border-radius: ${lineRadius}px;` : "") + (lineBg ? `background: ${lineBg};` : "")
+    function getListStyle(list: Item["list"], size: number, textStyle: string) {
+        const defaultFontSize = Number(getStyles(textStyle, true)?.["font-size"]) || 100
+        return list?.enabled ? `font-size: ${size || defaultFontSize}px;display: list-item;list-style: inside ${list.style || "disc"};` : ""
+    }
 
     // AUTO SIZE
 
@@ -538,7 +542,7 @@
     {#if item.lines}
         <div class="align" style={style ? item.align : null} bind:this={alignElem}>
             <div class="lines" data-chord-size-ratio={chordFontSize ? chordFontSize / 100 : null} style="{style ? lineStyleBox : ''}{chordsStyle}">
-                {#each createVirtualBreaks(item.lines) as line, i}
+                {#each formatTextLines(item.lines) as line, i}
                     {@const chordOnly = chords && chordOnlyLines[i]}
                     {#if !maxLines || i < maxLines}
                         {#if chordLines[i]}
@@ -547,7 +551,7 @@
                             </div>
                         {/if}
                         {#if !chordOnly}
-                            <div class="break" class:reveal={item?.lineReveal && revealed < i} style="{style ? lineStyle : ''}{style ? line.align : ''}">
+                            <div class="break" class:reveal={item?.lineReveal && revealed < i} style="{style ? lineStyle : ''}{style ? line.align : ''}{item.list?.enabled && line.text?.reduce((value, text) => (value += text.value || ''), '')?.length ? getListStyle(item.list, fontSize, line.text?.[0]?.style || '') : ''}{item.list?.enabled ? `color: ${getStyles(line.text?.[0]?.style).color || ''};` : ''}">
                                 {#each line.text || [] as text}
                                     {@const value = text.value?.replaceAll("\n", "<br>") || "<br>"}
                                     <!-- remove font size it it's 0 -->

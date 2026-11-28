@@ -8,7 +8,7 @@ import { addParents, cloneSlide, getCurrentLayout } from "../components/helpers/
 import { addToPos } from "../components/helpers/mover"
 import { getLayoutRef } from "../components/helpers/show"
 import { _show } from "../components/helpers/shows"
-import { activeEdit, activeShow, refreshEditSlide, slidesOptions } from "../stores"
+import { activeEdit, activeShow, refreshEditSlide, showsCache, slidesOptions } from "../stores"
 
 // only available with right click: "simple", "groups"
 const slidesViews = { grid: "list", list: "lyrics", lyrics: "grid", simple: "grid", groups: "grid" }
@@ -678,9 +678,31 @@ export function splitItemInTwo(slideRef: LayoutRef, itemIndex: number | number[]
     slides[parentId].children = children
 
     const showId = get(activeShow)?.id || ""
+    copySlideLayoutProperties(showId, slideRef, slideId)
+
     history({ id: "UPDATE", newData: { key: "slides", data: clone(slides) }, oldData: { id: showId }, location: { page: "show", id: "show_key", override: "show_slides_" + showId } })
 
     refreshEditSlide.set(true)
+}
+
+export function copySlideLayoutProperties(showId: string, slideRef: LayoutRef, newSlideId: string) {
+    if (!slideRef?.data?.transition && !slideRef?.data?.mediaTransition && !slideRef?.data?.bindings) return
+    showsCache.update((a) => {
+        if (!a[showId]) return a
+        const activeLayout = a[showId].settings?.activeLayout
+        const parentLayoutIndex = slideRef.type === "child" ? slideRef.parent!.index : slideRef.index
+        const layoutSlide = a[showId].layouts?.[activeLayout]?.slides?.[parentLayoutIndex]
+        if (layoutSlide) {
+            if (!layoutSlide.children) layoutSlide.children = {}
+            if (!layoutSlide.children[newSlideId]) layoutSlide.children[newSlideId] = {}
+
+            // only chosen values
+            if (slideRef.data.transition) layoutSlide.children[newSlideId].transition = clone(slideRef.data.transition)
+            if (slideRef.data.mediaTransition) layoutSlide.children[newSlideId].mediaTransition = clone(slideRef.data.mediaTransition)
+            if (slideRef.data.bindings) layoutSlide.children[newSlideId].bindings = clone(slideRef.data.bindings)
+        }
+        return a
+    })
 }
 
 export function splitCustomDynamicValues(originalDV: any, firstItems?: Item[], secondItems?: Item[]): { firstDV: any; secondDV: any } | null {
@@ -1015,24 +1037,40 @@ export function findBestBreak(text: string, target: number, range: number) {
     return best
 }
 
-export const VIRTUAL_BREAK_CHAR = "[_VB]"
-export function createVirtualBreaks(lines: Line[], skip = false) {
-    if (!lines?.length) return []
+export function formatTextLines(lines: Line[], skipVirtualBreaks = false) {
+    lines = clone(lines || [])
 
-    const replaceWith = skip ? "" : "<br>"
+    const replaceWith = skipVirtualBreaks ? "" : "<br>"
     lines.forEach((line) => {
         if (!Array.isArray(line?.text)) return
 
         line.text.forEach((text) => {
             if (typeof text !== "object" || text === null) return
             if (!text.value) text.value = ""
+
             text.value = replaceVirtualBreaks(text.value, replaceWith)
+            text.value = replaceShortHyphens(text.value)
         })
     })
 
     return lines
 }
+
+export const VIRTUAL_BREAK_CHAR = "[_VB]"
 export function replaceVirtualBreaks(line: string, replaceWith = "<br>") {
     // replace & remove spaces
     return line.replaceAll(VIRTUAL_BREAK_CHAR, replaceWith).replace(/\s*<br>\s*/g, "<br>")
+}
+
+// replaces hyphens with 1-3 letter prefixes/suffixes with non-breaking hyphens
+// ignores punctuation, numbers, and standalone hyphens
+const HYPHENATED_WORD_REGEX = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)+/gu
+function replaceShortHyphens(text: string) {
+    if (!text?.includes("-")) return text
+
+    return text.replace(HYPHENATED_WORD_REGEX, (word) => {
+        if (/\d/.test(word)) return word
+        const parts = word.split("-")
+        return parts.map((part, i) => (i && (parts[i - 1].length <= 3 || part.length <= 3) ? "\u2011" : i ? "-" : "") + part).join("")
+    })
 }

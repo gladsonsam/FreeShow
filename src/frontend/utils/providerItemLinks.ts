@@ -2,6 +2,8 @@ import { get } from "svelte/store"
 import type { ContentProviderId } from "../../electron/contentProviders/base/types"
 import { history } from "../components/helpers/history"
 import { loadShows } from "../components/helpers/setShow"
+import type { Project, ProjectShowRef } from "../../types/Projects"
+import type { Show } from "../../types/Show"
 import { activePopup, activeProject, activeShow, popupData, projects, providerItemLinks, shows, showsCache } from "../stores"
 
 export function getProviderItemLink(providerId: ContentProviderId, itemId: string) {
@@ -9,16 +11,11 @@ export function getProviderItemLink(providerId: ContentProviderId, itemId: strin
     return link && get(shows)[link.showId] ? link : null
 }
 
-export function setProviderItemLink(providerId: ContentProviderId, itemId: string, showId: string, mode: "online" | "local" | "manual") {
-    providerItemLinks.update((a) => ({ ...a, [`${providerId}:${itemId}`]: { showId, mode } }))
-}
-
-export function isShowLinked(showId: string, links = get(providerItemLinks)) {
-    return Object.values(links).some((link) => link.showId === showId)
-}
-
-export function removeProviderLinks(showIds: string[]) {
-    providerItemLinks.update((a) => Object.fromEntries(Object.entries(a).filter(([, link]) => !showIds.includes(link.showId))))
+export function setProviderItemLink(providerId: ContentProviderId, itemId: string, showId: string, mode?: "online" | "local" | "manual", hash?: string) {
+    providerItemLinks.update((a) => {
+        const key = `${providerId}:${itemId}`
+        return { ...a, [key]: { ...a[key], showId, ...(mode ? { mode } : {}), ...(hash ? { hash } : {}) } }
+    })
 }
 
 const LEGACY_LINK_KEYS: { [key in ContentProviderId]?: string } = { planningcenter: "pcoLink", churchApps: "chumsLink", amazinglife: "alLink", onstage: "onstageLink" }
@@ -47,10 +44,15 @@ function getProviderFromOrigin(origin?: string | null): ContentProviderId | null
     if (origin === "pco") return "planningcenter"
     return (origin as ContentProviderId) || null
 }
-function getProviderItemIdFromShowId(showId: string, providerId: ContentProviderId, links = get(providerItemLinks)): string | null {
-    const entry = Object.entries(links).find(([key, link]) => key.startsWith(`${providerId}:`) && link.showId === showId)
-    if (entry) return entry[0].slice(providerId.length + 1)
-    return showId
+
+function getProjectItemLinkKey(project: Project | null | undefined, item: ProjectShowRef | undefined): string {
+    const providerId = getProviderFromOrigin(project?.origin)
+    const itemId = item?.providerItemId || item?.id
+    return providerId && itemId ? `${providerId}:${itemId}` : ""
+}
+
+export function isProjectItemLinked(project: Project | null | undefined, item: ProjectShowRef | undefined, links = get(providerItemLinks)) {
+    return !!links[getProjectItemLinkKey(project, item)]
 }
 
 export function openLinkProviderDialog(item: { id: string; index?: number }) {
@@ -59,19 +61,18 @@ export function openLinkProviderDialog(item: { id: string; index?: number }) {
     const projectId = get(activeProject)
     const currentProject = projectId ? get(projects)[projectId] : null
     const providerId = getProviderFromOrigin(currentProject?.origin)
-    if (!providerId) return
+    if (!projectId || !currentProject || !providerId) return
 
-    const currentShowId = item.id
-    const providerItemId = getProviderItemIdFromShowId(currentShowId, providerId) || currentShowId
-    const itemIndex = item.index ?? currentProject?.shows?.findIndex((s) => s.id === currentShowId)
+    const itemIndex = item.index ?? currentProject.shows?.findIndex((s) => s.id === item.id) ?? -1
+    const providerItemId = currentProject.shows?.[itemIndex]?.providerItemId || item.id
 
     popupData.set({
         action: "select_show",
-        active: currentShowId,
+        active: item.id,
         trigger: (chosenShowId: string) => {
             setProviderItemLink(providerId, providerItemId, chosenShowId, "manual")
 
-            if (projectId && currentProject && itemIndex !== undefined && itemIndex >= 0) {
+            if (itemIndex >= 0) {
                 const newShows = [...(currentProject.shows || [])]
                 newShows[itemIndex] = { ...newShows[itemIndex], id: chosenShowId }
 
@@ -87,4 +88,87 @@ export function openLinkProviderDialog(item: { id: string; index?: number }) {
         }
     })
     activePopup.set("select_show")
+}
+
+export function unlinkProjectItems(items: { id: string; index?: number }[]) {
+    const projectId = get(activeProject)
+    const currentProject = projectId ? get(projects)[projectId] : null
+    if (!currentProject) return
+
+    providerItemLinks.update((a) => {
+        items.forEach((item) => {
+            const index = item.index ?? currentProject.shows?.findIndex((s) => s.id === item.id) ?? -1
+            const key = getProjectItemLinkKey(currentProject, currentProject.shows?.[index])
+            if (key) delete a[key]
+        })
+        return a
+    })
+}
+
+// MERGE PROVIDER ITEMS
+
+export function preserveProviderPlaceholders(projectId: string, data: any) {
+    if (data.key !== "shows" || !Array.isArray(data.previousData) || data.previousData.length !== data.data?.length) return
+
+    projects.update((p) => {
+        p[projectId]?.shows?.forEach((item, i) => {
+            const prev = data.previousData[i]
+            if (prev?.type === "show_placeholder" && item?.type !== "show_placeholder" && prev.providerItemId) {
+                item.providerItemId = prev.providerItemId
+                if (prev.providerHash) item.providerHash = prev.providerHash
+            }
+        })
+
+        return p
+    })
+}
+
+function hashStr(str: string): string {
+    let h = 2166136261
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619)
+    return (h >>> 0).toString(36)
+}
+
+export function hashProviderShow(show: Partial<Show> | null | undefined): string {
+    if (!show) return ""
+    const { timestamps: _, layouts: __, slides, ...rest } = show as any
+    return hashStr(JSON.stringify({ ...rest, slides: Object.values(slides || {}) }))
+}
+
+export function hashProviderProjectItem(item: Partial<ProjectShowRef> | null | undefined): string {
+    if (!item) return ""
+    const { id, providerHash: _, ...rest } = item
+    const type = item.type || "show"
+    const includeId = type !== "show" && type !== "section" && type !== "show_placeholder"
+    return hashStr(JSON.stringify({ ...rest, ...(includeId ? { id } : {}) }))
+}
+
+export function mergeProviderProjectItems(existingShows: ProjectShowRef[], cloudShows: ProjectShowRef[]): ProjectShowRef[] {
+    const cloudIds = new Set(cloudShows.map((i) => i.providerItemId).filter(Boolean) as string[])
+    const existingById = new Map<string, ProjectShowRef[]>()
+    const localAfter = new Map<string | null, ProjectShowRef[]>()
+    let anchor: string | null = null
+
+    for (const item of existingShows) {
+        const pid = item.providerItemId || ((item.type || "show") === "show" && cloudIds.has(item.id) ? item.id : undefined)
+        if (!pid) localAfter.set(anchor, [...(localAfter.get(anchor) || []), item])
+        else if (cloudIds.has(pid)) {
+            existingById.set(pid, [...(existingById.get(pid) || []), item])
+            anchor = pid
+        }
+    }
+
+    const merged: ProjectShowRef[] = [...(localAfter.get(null) || [])]
+    const emitted = new Set<string>()
+    for (const cloudItem of cloudShows) {
+        const pid = cloudItem.providerItemId
+        const existing = pid ? existingById.get(pid)?.shift() : undefined
+        merged.push(existing?.providerHash && existing.providerHash === cloudItem.providerHash ? existing : cloudItem)
+        if (pid && !emitted.has(pid)) {
+            emitted.add(pid)
+            merged.push(...(localAfter.get(pid) || []))
+        }
+    }
+
+    return merged
 }

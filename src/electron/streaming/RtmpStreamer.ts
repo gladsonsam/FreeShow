@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "child_process"
-import type { RtmpDestination, RtmpDestinationState, RtmpStatus } from "../../types/Output"
+import type { RtmpDestination, RtmpDestinationState, RtmpStatus, StreamStats } from "../../types/Output"
 import { buildEncoderCommand, buildFileRelayCommand, buildRelayCommand, getProfile, SAMPLE_RATE, type EncoderId } from "./encoderProfiles"
 
 // RTMP engine for the capture worker thread: no Electron imports, ffmpeg and encoder are resolved by the host
@@ -13,12 +13,18 @@ export function setRtmpResolvers(r: Resolvers) {
 // status and notices are pushed through registered listeners rather than importing the IPC layer
 // directly, which would create an import cycle back through responsesMain
 type RtmpStatusListener = (outputId: string, destinations: RtmpStatus) => void
+type RtmpStatsListener = (outputId: string, stats: StreamStats | null) => void
 type RtmpNoticeListener = (message: string) => void
 let statusListener: RtmpStatusListener | null = null
+let statsListener: RtmpStatsListener | null = null
 let noticeListener: RtmpNoticeListener | null = null
 
 export function setRtmpStatusListener(listener: RtmpStatusListener) {
     statusListener = listener
+}
+
+export function setRtmpStatsListener(listener: RtmpStatsListener) {
+    statsListener = listener
 }
 
 export function setRtmpNoticeListener(listener: RtmpNoticeListener) {
@@ -50,6 +56,8 @@ const STATUS_PUSH_INTERVAL_MS = 1000
 interface RelayInstance {
     /** recording relays only: how many files this destination has written */
     fileParts?: number
+    /** true until the relay has received the FLV header + sequence headers + its first keyframe */
+    waitingForKeyframe?: boolean
     destination: RtmpDestination
     process: ChildProcess | null
     state: RtmpDestinationState
@@ -74,7 +82,7 @@ interface StreamInstance {
     encoderId: EncoderId
     ffmpegPath: string
     encoder: ChildProcess | null
-    flvHeader: Buffer | null
+    flv: FlvFramer
     /** actual size of the raw frames, learned from the first captured frame */
     inputSize: { width: number; height: number } | null
     /** pixel format the encoder input is declared with */
@@ -99,6 +107,8 @@ interface StreamInstance {
         lastLog: number
     }
     videoFrameCount?: number
+    encodedBytes?: number
+    statsInterval?: NodeJS.Timeout
     hasReceivedFirstAudio?: boolean
     frameWriting?: boolean
     pendingRelease?: () => void
@@ -187,7 +197,7 @@ export class RtmpStreamer {
                 encoderId,
                 ffmpegPath,
                 encoder: null,
-                flvHeader: null,
+                flv: new FlvFramer(),
                 inputSize: null,
                 encoderStartedAt: 0,
                 encoderBackoffMs: BACKOFF_START_MS,
@@ -250,6 +260,7 @@ export class RtmpStreamer {
         }
 
         statusListener?.(outputId, {})
+        statsListener?.(outputId, null)
     }
 
     static stopAll() {
@@ -304,7 +315,10 @@ export class RtmpStreamer {
         encoder.stdin?.on("error", () => {}) // suppress writes racing teardown
         ;(encoder.stdio[3] as any)?.on("error", () => {})
 
-        encoder.stdout?.on("data", (chunk: Buffer) => this.fanOut(streamer, chunk))
+        encoder.stdout?.on("data", (chunk: Buffer) => {
+            streamer.encodedBytes = (streamer.encodedBytes || 0) + chunk.length
+            this.fanOut(streamer, chunk)
+        })
         encoder.stderr?.on("data", (chunk: Buffer) => console.warn(`[RtmpStreamer:encoder ${streamer.outputId}] ${chunk.toString().trim()}`))
 
         // spawn failures (ENOENT, EAGAIN) surface asynchronously and emit no "exit"
@@ -320,6 +334,27 @@ export class RtmpStreamer {
 
         let isWriting = false
         streamer.videoFrameCount = 0
+        streamer.encodedBytes = 0
+
+        let lastStatsTime = performance.now()
+        let lastStatsFrames = 0
+        let lastStatsBytes = 0
+        streamer.statsInterval = setInterval(() => {
+            const now = performance.now()
+            const elapsedSec = (now - lastStatsTime) / 1000
+            if (elapsedSec <= 0) return
+
+            const frames = streamer.videoFrameCount || 0
+            const bytes = streamer.encodedBytes || 0
+            const fps = Math.round((frames - lastStatsFrames) / elapsedSec)
+            const bitrate = Math.round(((bytes - lastStatsBytes) * 8) / 1000 / elapsedSec)
+
+            lastStatsTime = now
+            lastStatsFrames = frames
+            lastStatsBytes = bytes
+
+            statsListener?.(streamer.outputId, { fps, bitrate })
+        }, 1000)
 
         const sendVideoFrame = () => {
             const frameInterval = 1000 / config.fps
@@ -372,9 +407,11 @@ export class RtmpStreamer {
     private static stopEncoder(streamer: StreamInstance) {
         if (streamer.videoTimeout) clearTimeout(streamer.videoTimeout)
         if (streamer.audioInterval) clearInterval(streamer.audioInterval)
+        if (streamer.statsInterval) clearInterval(streamer.statsInterval)
         streamer.videoTimeout = undefined
         streamer.audioInterval = undefined
-        streamer.flvHeader = null
+        streamer.statsInterval = undefined
+        streamer.flv.reset()
 
         const encoder = streamer.encoder
         streamer.encoder = null
@@ -497,6 +534,7 @@ export class RtmpStreamer {
 
         relay.process = child
         relay.startedAt = Date.now()
+        relay.waitingForKeyframe = true
         this.setRelayState(streamer, relay, "connecting")
 
         child.stdin?.on("error", () => {})
@@ -508,12 +546,6 @@ export class RtmpStreamer {
             relay.lastStderr = message.split("\n").pop()!.slice(0, 200)
             console.warn(`[RtmpStreamer:relay ${relay.destination.url}] ${message}`)
         })
-
-        if (streamer.flvHeader && child.stdin && !child.stdin.destroyed) {
-            try {
-                child.stdin.write(streamer.flvHeader)
-            } catch {}
-        }
 
         relay.liveTimer = setTimeout(() => {
             if (relay.process !== child || relay.stopped) return
@@ -599,7 +631,8 @@ export class RtmpStreamer {
     }
 
     private static fanOut(streamer: StreamInstance, chunk: Buffer) {
-        if (!streamer.flvHeader) streamer.flvHeader = chunk
+        const tags = streamer.flv.push(chunk)
+        if (!tags.length) return
 
         const maxBitrate = streamer.config.rateControl === "vbr" ? Math.round(streamer.config.bitrate * 1.5) : streamer.config.bitrate
         const bufferCap = getRelayBufferCap(maxBitrate)
@@ -615,7 +648,14 @@ export class RtmpStreamer {
                 continue
             }
 
-            stdin.write(chunk)
+            for (const { buf, isKeyframe } of tags) {
+                if (relay.waitingForKeyframe) {
+                    if (!isKeyframe) continue
+                    stdin.write(streamer.flv.header())
+                    relay.waitingForKeyframe = false
+                }
+                stdin.write(buf)
+            }
         }
     }
 
@@ -740,6 +780,57 @@ export class RtmpStreamer {
 }
 
 // HELPERS
+
+/** Splits an FLV byte stream into whole tags and caches the header/sequence tags so relays can join mid-stream. */
+class FlvFramer {
+    private buf: Buffer = Buffer.alloc(0)
+    private init: { file?: Buffer; meta?: Buffer; video?: Buffer; audio?: Buffer } = {}
+
+    reset() {
+        this.buf = Buffer.alloc(0)
+        this.init = {}
+    }
+
+    header(): Buffer {
+        return Buffer.concat([this.init.file, this.init.meta, this.init.video, this.init.audio].filter((b): b is Buffer => !!b))
+    }
+
+    push(chunk: Buffer): { buf: Buffer; isKeyframe: boolean }[] {
+        this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk
+        let offset = 0
+
+        if (!this.init.file) {
+            if (this.buf.length < 13) return []
+            this.init.file = Buffer.from(this.buf.subarray(0, 13))
+            offset = 13
+        }
+
+        const tags: { buf: Buffer; isKeyframe: boolean }[] = []
+        while (offset + 11 <= this.buf.length) {
+            const type = this.buf[offset]
+            const size = (this.buf[offset + 1] << 16) | (this.buf[offset + 2] << 8) | this.buf[offset + 3]
+            const len = 11 + size + 4
+            if (offset + len > this.buf.length) break
+
+            const tag = Buffer.from(this.buf.subarray(offset, offset + len))
+            offset += len
+
+            let isKeyframe = false
+            if (type === 18) this.init.meta = tag
+            else if (type === 9 && size >= 2) {
+                if ((tag[11] & 0x0f) === 7 && tag[12] === 0) this.init.video = tag
+                else if ((tag[11] >> 4) === 1) isKeyframe = true
+            } else if (type === 8 && size >= 2 && (tag[11] >> 4) === 10 && tag[12] === 0) {
+                this.init.audio = tag
+            }
+
+            tags.push({ buf: tag, isKeyframe })
+        }
+
+        if (offset > 0) this.buf = offset < this.buf.length ? Buffer.from(this.buf.subarray(offset)) : Buffer.alloc(0)
+        return tags
+    }
+}
 
 /** Destination changes are relay-only; anything here means the encoder has to be respawned. */
 function configRequiresRestart(prev: StreamConfig, next: StreamConfig): boolean {
