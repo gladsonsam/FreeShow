@@ -78,13 +78,19 @@ export class AiManager {
         if (!activeBibleId) return null
 
         const scriptureData = get(scriptures)[activeBibleId]
-        if (scriptureData?.api) {
+        const localIds = new Set(this.getLocalScriptureIds())
+        const activeBibleIds = [...new Set(scriptureData?.collection?.versions || [activeBibleId])].filter((id) => localIds.has(id))
+        if (!activeBibleIds.length) {
             if (!this.scriptureAlerted) newToast("Please use a local Bible instead of an API Bible for the auto detection!")
             this.scriptureAlerted = true
             return null
         }
 
-        const match = await this.bibleDetection(activeBibleId, textChunk, isCancelled)
+        // Collections have no verse data of their own. Search their local members
+        // while keeping the selected collection for bilingual presentation.
+        const matches = (await Promise.all(activeBibleIds.map((id) => this.bibleDetection(id, textChunk, isCancelled)))).filter((match): match is MatchResult => !!match)
+        if (isCancelled?.()) return null
+        const match = matches.find((candidate) => candidate.scriptureMatchType !== "content") || matches.sort((a, b) => (b.confidence || 0) - (a.confidence || 0))[0]
         if (!match) return null
 
         // reference type matches stays on the active scripture
@@ -96,7 +102,7 @@ export class AiManager {
         Promise.all(
             this.getLocalScriptureIds().map(async (id) => {
                 // already checked
-                if (id === activeBibleId) return
+                if (activeBibleIds.includes(id)) return
 
                 const otherMatch = await this.bibleDetection(id, textChunk, isCancelled)
                 if (otherMatch?.confidence && otherMatch.confidence > highestConfidence) {
