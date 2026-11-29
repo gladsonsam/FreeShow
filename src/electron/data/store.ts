@@ -3,6 +3,7 @@
 // https://www.npmjs.com/package/electron-store
 
 import Store from "electron-store"
+import { deserializeStoreJson } from "./storeJson"
 import { mkdirSync, statSync } from "fs"
 import path from "path"
 import type { Event } from "../../types/Calendar"
@@ -25,7 +26,7 @@ import { defaultConfig, defaultSettings, defaultSyncedSettings } from "./default
 // throwaway test path for Playwright tests
 const mockStorePath = process.env.FS_MOCK_STORE_PATH
 
-export const config = new Store<Config>({ defaults: defaultConfig, cwd: mockStorePath })
+export const config = new Store<Config>({ defaults: defaultConfig, cwd: mockStorePath, deserialize: deserializeStoreJson })
 
 export const storeFilesData = {
     SHOWS: { fileName: "shows", portable: false, defaults: {} as TrimmedShows, minify: true }, // cache
@@ -116,6 +117,7 @@ export function createStores(previousLocation?: string | null, setup = false) {
     Object.entries(storeFilesData).forEach(([key, data]) => {
         const createStoreConfig = (useCwd: boolean) => ({
             name: data.fileName,
+            deserialize: deserializeStoreJson,
             defaults: data.defaults,
             cwd: mockStorePath ?? (useCwd && data.portable ? configFolderPath : undefined),
             serialize: (data as any).minify ? (v: any) => JSON.stringify(v) : undefined,
