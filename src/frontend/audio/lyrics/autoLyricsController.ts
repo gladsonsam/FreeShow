@@ -15,6 +15,7 @@ import { newToast } from "../../utils/common"
 import { translateText } from "../../utils/language"
 import { autoLyrics, outLocked, outputs, shows, showsCache } from "../../stores"
 import { songRecognitionController } from "./songRecognitionController"
+import { videoPlaybackPriority } from "../playbackPriority"
 import { MicCapture } from "../micCapture"
 import { getActiveLyricsOutput } from "./activeOutput"
 import { FollowEngine, type FollowSongContext } from "./followEngine"
@@ -41,13 +42,17 @@ class AutoLyricsControllerClass {
     private micErrorToasted = false
     private suggestionTimer: NodeJS.Timeout | null = null
 
+    constructor() {
+        videoPlaybackPriority.subscribe(() => void this.applySettings(this.settings))
+    }
+
     async applySettings(next: Partial<AutoLyricsSettings> | undefined) {
         const prev = this.settings
         this.settings = { ...AUTO_LYRICS_DEFAULTS, ...(next || {}) }
 
-        songRecognitionController.configure(this.settings.recognizeSongs)
+        songRecognitionController.configure(this.settings.recognizeSongs && !get(videoPlaybackPriority))
 
-        if (!this.settings.enabled) {
+        if (!this.settings.enabled || get(videoPlaybackPriority)) {
             if (this.active) this.disable()
             return
         }
@@ -65,7 +70,7 @@ class AutoLyricsControllerClass {
     }
 
     async enable() {
-        if (this.active) return
+        if (this.active || get(videoPlaybackPriority)) return
         this.active = true
         this.setStatus("loading-model")
 
@@ -207,7 +212,7 @@ class AutoLyricsControllerClass {
     private handleFollowDecision(slideIndex: number, confidence: number) {
         const showId = this.lastOutShowId
         const layoutId = this.lastOutLayoutId
-        if (!showId) return
+        if (!showId || get(videoPlaybackPriority)) return
 
         if (this.settings.mode === "auto") {
             this.navigateToSlide(showId, layoutId || "", slideIndex)
@@ -322,7 +327,7 @@ class AutoLyricsControllerClass {
     }
 
     private navigateToSlide(showId: string, layoutId: string, index: number, source = "auto-lyrics") {
-        if (get(outLocked)) return
+        if (get(outLocked) || get(videoPlaybackPriority)) return
         const out = this.getActiveOutput()
         const outputId = out?.id || ""
         const layout = layoutId || _show(showId).get("settings")?.activeLayout

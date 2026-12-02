@@ -5,9 +5,8 @@ import { LocalModelManager } from "../../setup/LocalModelManager"
 import { ensureSherpaRuntime, getSherpaWorkerEnv, isSherpaRuntimeReady } from "../../setup/sherpa-onnx"
 import { NemotronSetupManager } from "../../setup/models/nemotron"
 import { LyricsWhisperSetupManager } from "../../setup/models/lyricsWhisper"
-import { WhisperLyricsDriver } from "./WhisperLyricsDriver"
-import type { TranscriptionDriver, TranscriberSegment } from "../sttHelper"
-import { NemotronDriver, type NemotronWorkerRequest, type NemotronWorkerResponse } from "./nemotronWorker"
+import type { TranscriberSegment } from "../sttHelper"
+import { type NemotronWorkerRequest, type NemotronWorkerResponse } from "./nemotronWorker"
 
 const WORKER_START_TIMEOUT = 30000
 const WORKER_FLUSH_TIMEOUT = 3000
@@ -21,7 +20,6 @@ export class NemotronTranscriber {
     private onInterim?: (text: string) => void
 
     private child: Electron.UtilityProcess | null = null
-    private fallback: TranscriptionDriver | null = null
     private stopped = false
 
     private readyResolve: ((ok: boolean) => void) | null = null
@@ -54,24 +52,16 @@ export class NemotronTranscriber {
         this.modelDir = LocalModelManager.getModelDir(this.engine === "whisper" ? "lyrics-whisper" : "nemotron")
         this.runtimeDir = LocalModelManager.getEngineDir("sherpa-onnx")
         if (!isSherpaRuntimeReady(this.runtimeDir)) await ensureSherpaRuntime(this.runtimeDir, this.engine === "whisper" ? LyricsWhisperSetupManager.getDownloadManager() : NemotronSetupManager.getDownloadManager())
+        if (this.stopped) return false
         if (await this.startWorker()) return true
+        if (this.stopped) return false
         if (this.startErrorMessage) throw new Error(this.startErrorMessage)
 
-        const driverOptions = {
-            language: this.options.language || "en",
-            decodeLanguage: this.options.language,
-            modelDir: this.modelDir,
-            runtimeDir: this.runtimeDir,
-            onSegment: this.onSegment,
-            onInterim: this.onInterim,
-            onError: this.onError
-        }
-        this.fallback = this.engine === "whisper" ? new WhisperLyricsDriver(driverOptions) : new NemotronDriver(driverOptions)
-        await this.fallback.start()
-        return true
+        // Never run native inference on Electron's main thread: it can block output IPC.
+        throw new Error("Could not start the transcription process. Resume listening to retry.")
     }
 
-    async stop() {
+    async stop(discard = false) {
         this.stopped = true
         this.clearStallTimer()
         this.audioQueue.clear()
@@ -79,7 +69,12 @@ export class NemotronTranscriber {
         const { child } = this
         this.child = null
 
-        if (child) {
+        this.readyResolve?.(false)
+        if (child && discard) {
+            try {
+                child.kill()
+            } catch {}
+        } else if (child) {
             try {
                 this.post(child, { type: "stop" })
                 await new Promise<void>((resolve) => {
@@ -95,10 +90,6 @@ export class NemotronTranscriber {
             } catch {}
         }
 
-        if (this.fallback) {
-            await this.fallback.stop()
-            this.fallback = null
-        }
         return true
     }
 
@@ -108,9 +99,7 @@ export class NemotronTranscriber {
             else this.post(this.child, { type: "audio", data: buffer })
             return true
         }
-        if (!this.fallback) return false
-        this.fallback.pushAudio(buffer)
-        return true
+        return false
     }
 
     private async startWorker(): Promise<boolean> {

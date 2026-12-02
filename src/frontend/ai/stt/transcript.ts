@@ -1,3 +1,4 @@
+import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { songRecognitionController } from "../../audio/lyrics/songRecognitionController"
 import { get } from "svelte/store"
 import { ai, sttTranscript } from "../../stores"
@@ -28,7 +29,7 @@ export class Transcript {
     private static readonly INTERIM_DEBOUNCE_MS = 350
 
     static push(part: TranscriptPart) {
-        if (!get(ai).enabled) return
+        if (!get(ai).enabled || get(videoPlaybackPriority)) return
 
         songRecognitionController.receive(part)
 
@@ -59,6 +60,13 @@ export class Transcript {
         }
     }
 
+    static clearPending() {
+        if (this.interimTimeout) clearTimeout(this.interimTimeout)
+        this.interimTimeout = null
+        sttTranscript.update((t) => ({ ...t, unprocessed: "" }))
+        this.lastSentWords = get(sttTranscript).finalized.trim().split(/\s+/).filter(Boolean).slice(-this.MAX_CHUNK_WORDS)
+    }
+
     static copy() {
         const text = get(sttTranscript).finalized
         if (!text) return
@@ -68,6 +76,7 @@ export class Transcript {
     }
 
     private static processPendingChunk() {
+        if (get(videoPlaybackPriority)) return
         const chunk = this.getTranscriptChunk()
         if (chunk.newWordsCount === 0) return
 
@@ -151,3 +160,7 @@ export class Transcript {
         return 0
     }
 }
+
+videoPlaybackPriority.subscribe((playing) => {
+    if (playing) Transcript.clearPending()
+})

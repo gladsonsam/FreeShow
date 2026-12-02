@@ -1,3 +1,4 @@
+import { constants, setPriority } from "node:os"
 import { WhisperLyricsDriver } from "./WhisperLyricsDriver"
 import type { TranscriptionDriver } from "../sttHelper"
 import { NemotronDriver, type NemotronWorkerRequest, type NemotronWorkerResponse } from "./NemotronDriver"
@@ -7,6 +8,12 @@ export type { NemotronWorkerRequest, NemotronWorkerResponse } from "./NemotronDr
 // IPC Utility Process Worker Entrypoint
 const parentPort = (process as any).parentPort
 if (parentPort) {
+    // Native decoding must yield CPU time to the output renderers and audio.
+    try {
+        setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL)
+    } catch (err) {
+        console.warn("Could not lower transcription priority:", err)
+    }
     let driver: TranscriptionDriver | null = null
     const post = (msg: NemotronWorkerResponse) => parentPort.postMessage(msg)
 

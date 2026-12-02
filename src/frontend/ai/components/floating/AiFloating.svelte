@@ -1,4 +1,7 @@
 <script lang="ts">
+    import DetectionStatus from "../shared/DetectionStatus.svelte"
+    import { detectionState, liveDetectionState } from "../../stt/detectionState"
+    import { videoPlaybackPriority } from "../../../audio/playbackPriority"
     import { LiveListeningSession } from "../../stt/liveListeningSession"
     import { songRecognition } from "../../../audio/lyrics/songRecognitionController"
     import SongSuggestions from "../../../components/main/popups/SongSuggestions.svelte"
@@ -6,7 +9,6 @@
     import { fade } from "svelte/transition"
     import Icon from "../../../components/helpers/Icon.svelte"
     import MaterialButton from "../../../components/inputs/MaterialButton.svelte"
-    import MaterialToggleSwitch from "../../../components/inputs/MaterialToggleSwitch.svelte"
     import Tabs from "../../../components/main/Tabs.svelte"
     import { activePage, activePopup, activeTriggerFunction, ai, aiSmartAction, aiSttStatus, autoLyrics, language, mediaDownloads, popupData, settingsTab, special, sttTempDisabled, sttTranscript } from "../../../stores"
     import { translateText } from "../../../utils/language"
@@ -31,9 +33,14 @@
         aiSmartAction.set(null)
 
         setTimeout(() => (isOpen = !isOpen))
-
-        if (!$sttTempDisabled) enableListening()
     }
+
+    function clickOrb() {
+        if (detection === "paused" || detection === "error" || detection === "inactive") toggleListening(true)
+        else toggleExpand()
+    }
+
+    $: orbLabel = detection === "paused" ? `${translateText("ai.detection_paused")} · ${translateText("ai.resume_detection")}` : detection === "error" ? `${translateText("ai.detection_error")} · ${translateText("ai.retry_detection")}` : detection === "video" ? `${translateText("ai.detection_video")} · ${translateText("ai.detection_video_hint")}` : translateText("ai.transcription")
 
     // try to enable every time a download finishes
     let downloadingCount = 0
@@ -96,10 +103,12 @@
     }
     const liveSession = new LiveListeningSession(SpeechToText, (next) => {
         state = next
+        liveDetectionState.set(next)
     })
-    $: liveSession.sync({ enabled: !!isEnabled, mic: micDeviceId || "", engine: engineId, paused: $sttTempDisabled })
+    $: liveSession.sync({ enabled: !!isEnabled, mic: micDeviceId || "", engine: engineId, paused: $sttTempDisabled || $videoPlaybackPriority })
     $: if (state === "listening" && $aiSttStatus.state === "error") liveSession.fail()
 
+    $: detection = detectionState(!!isEnabled, $sttTempDisabled, $videoPlaybackPriority, $liveDetectionState)
     $: audioLevel = $audioLevelStore
 
     onDestroy(() => {
@@ -113,6 +122,7 @@
         if (action === "on") toggleListening(true)
         else if (action === "off") toggleListening(false)
         else toggleListening()
+        activeTriggerFunction.set("")
     }
     function toggleListening(enable?: boolean) {
         const turnOn = enable === undefined ? !isListening : enable
@@ -129,7 +139,7 @@
     $: isListening = state === "listening"
 
     async function enableListening() {
-        if ($sttTempDisabled || !isEnabled) return
+        if ($sttTempDisabled || $videoPlaybackPriority || !isEnabled) return
         await liveSession.retry()
     }
 
@@ -190,25 +200,24 @@
             <Icon id="lyrics" size={0.85} white />
         </button>
     {/if}
-    <AiRing {state} {audioLevel} borderRadius={isOpen ? "20px" : "50%"} opacity={state === "inactive" || isOpen ? 0.8 : 0.4} fill {wordConfirmTick} {wordConfirmDurationMs}>
-        {#if !isOpen}
-            <AiVisual {state} on:click={toggleExpand} />
-        {:else}
+    {#if !isOpen}
+        <AiRing state={detection === "paused" || detection === "video" ? "paused" : state} {audioLevel} borderRadius="50%" opacity={0.8} fill {wordConfirmTick} {wordConfirmDurationMs}>
+            <AiVisual {state} paused={detection === "paused" || detection === "video"} resumable={detection === "paused"} label={orbLabel} on:click={clickOrb} />
+        </AiRing>
+    {:else}
+        <AiRing state={detection === "paused" || detection === "video" ? "paused" : state} style="--ai-panel-background: var(--primary);" {audioLevel} borderRadius="12px" opacity={1} fill {wordConfirmTick} {wordConfirmDurationMs}>
             <div class="modal-view" transition:fade={{ duration: 100 }}>
                 <div class="card-header">
                     <Tabs {tabs} bind:active={activeTab} />
 
                     <div class="headerActions">
-                        {#if activeTab === "transcription"}
-                            <MaterialToggleSwitch label="" checked={isListening} disabled={state === "loading" || state === "processing"} style="margin-right: 5px;" on:change={() => toggleListening()} small />
-                        {/if}
-
                         <MaterialButton icon="settings" title="menu.settings" style="padding: 10px;" on:click={openSettings} />
 
                         <MaterialButton class="popup-close" icon="close" iconSize={1.2} title="actions.close" style="padding: 8px;" on:click={toggleExpand} />
                     </div>
                 </div>
 
+                <div class="modal-status"><DetectionStatus /></div>
                 {#if activeTab === "transcription"}
                     {#if $special.autoLyrics?.recognizeSongs}<SongSuggestions />{/if}
                     <AiTranscription {state} />
@@ -216,8 +225,8 @@
                     <AiChat />
                 {/if}
             </div>
-        {/if}
-    </AiRing>
+        </AiRing>
+    {/if}
 </div>
 
 <style>
@@ -232,10 +241,7 @@
     .speech-widget {
         position: fixed;
         z-index: 5000;
-        font-family:
-            system-ui,
-            -apple-system,
-            sans-serif;
+        font-family: inherit;
         transition:
             top 0.4s cubic-bezier(0.16, 1, 0.3, 1),
             left 0.4s cubic-bezier(0.16, 1, 0.3, 1),
@@ -254,11 +260,15 @@
         transform: translate(0, 0);
     }
 
+    .modal-status {
+        padding: 12px 16px;
+    }
+
     /* auto-lyrics status badge sharing the STT circle (no separate pill) */
     .live-song-preview {
         position: absolute;
         right: 0;
-        bottom: 84px;
+        bottom: 88px;
         width: 300px;
         max-width: calc(100vw - 90px);
         display: grid;

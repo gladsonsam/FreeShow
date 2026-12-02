@@ -54,18 +54,18 @@ export class SpeechToText {
         return { started: true }
     }
 
-    static stop() {
-        return this.stopInternal(true)
+    static stop(discard = false) {
+        return this.stopInternal(true, discard)
     }
 
-    private static async stopInternal(emitStatus: boolean) {
+    private static async stopInternal(emitStatus: boolean, discard = false) {
         this.sessionToken++
         const active = this.transcriberEngine
         this.transcriberEngine = null
         if (!active) return
 
         try {
-            await active.stop()
+            await active.stop(discard)
         } catch (err) {
             console.error("Error stopping STT engine:", err)
         }

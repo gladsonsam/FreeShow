@@ -2,7 +2,6 @@
     import Title from "../../../components/input/Title.svelte"
     import MaterialToggleSwitch from "../../../components/inputs/MaterialToggleSwitch.svelte"
     import Tip from "../../../components/main/Tip.svelte"
-    import SongSuggestions from "../../../components/main/popups/SongSuggestions.svelte"
     import { Main } from "../../../../types/IPC/Main"
     import { requestMain } from "../../../IPC/main"
     import { autoLyricsController } from "../../../audio/lyrics/autoLyricsController"
@@ -32,6 +31,5 @@
 <MaterialToggleSwitch label="settings.auto_lyrics_recognize" checked={enabled} on:change={(event) => toggle(event.detail)} />
 <Tip type="info" value="settings.auto_lyrics_live_hint" />
 {#if enabled}
-    <Tip type="info" value="settings.auto_lyrics_live_delay" />
-    <SongSuggestions />
+    <Tip type="info" value="settings.auto_lyrics_live_delay" top={8} />
 {/if}

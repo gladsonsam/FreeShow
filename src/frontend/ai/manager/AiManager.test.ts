@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+vi.mock("../../audio/playbackPriority", async () => {
+    const { writable } = await import("svelte/store")
+    return { videoPlaybackPriority: writable(false) }
+})
 const h = vi.hoisted(() => ({ getCache: vi.fn() }))
 vi.mock("../../components/actions/apiHelper", () => ({ startScripture: vi.fn() }))
 vi.mock("../../components/helpers/output", () => ({ getFirstActiveOutput: vi.fn() }))
@@ -12,10 +16,37 @@ vi.mock("../../stores", async () => {
     const { writable } = await import("svelte/store")
     return { ai: writable({}), aiSmartAction: writable(null), aiSuggestions: writable([]), outputs: writable({}), drawerTabsData: writable({ scripture: { activeSubTab: "bilingual" } }), scriptures: writable({ bilingual: { name: "NKJ + SMB", collection: { versions: ["english", "malayalam"] } }, english: { name: "NKJV" }, malayalam: { name: "SMB" } }) }
 })
+import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { AiManager } from "./AiManager"
 import { drawerTabsData } from "../../stores"
 import { get } from "svelte/store"
 describe("scripture suggestions with bilingual collections", () => {
+    afterEach(() => {
+        ;(videoPlaybackPriority as any).set(false)
+        vi.restoreAllMocks()
+    })
+    it("does not search scriptures while a video has priority", async () => {
+        ;(videoPlaybackPriority as any).set(true)
+        h.getCache.mockClear()
+        await AiManager.processSTTChunk({ chunkWithOverlap: "John 3:16", newWordsCount: 2 })
+        expect(h.getCache).not.toHaveBeenCalled()
+    })
+    it("discards a pending match even if the video finishes before the search does", async () => {
+        let finish!: (match: any) => void
+        const result = new Promise((resolve) => {
+            finish = resolve
+        })
+        h.getCache.mockImplementation(async () => ({ search: () => result }))
+        const publish = vi.spyOn(AiManager, "newMatch").mockImplementation(() => {})
+        const searching = AiManager.processSTTChunk({ chunkWithOverlap: "John 3:16", newWordsCount: 2 })
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        ;(videoPlaybackPriority as any).set(true)
+        ;(videoPlaybackPriority as any).set(false)
+        finish({ type: "scripture", content: "John 3:16", confidence: 98 })
+        // Resolve both collection members with the same promise.
+        await searching
+        expect(publish).not.toHaveBeenCalled()
+    })
     it("searches the local member Bibles and suggests a Malayalam content match while preserving the selected collection", async () => {
         const malayalamSearch = vi.fn(async () => ({ type: "scripture", content: "Ecclesiastes 3:11", confidence: 98, scriptureMatchType: "content" }))
         h.getCache.mockImplementation(async (id: string) => (id === "malayalam" ? { search: malayalamSearch } : id === "english" ? { search: async () => null } : null))

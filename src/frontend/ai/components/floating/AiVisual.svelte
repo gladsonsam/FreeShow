@@ -1,8 +1,14 @@
 <script lang="ts">
+    import Icon from "../../../components/helpers/Icon.svelte"
+    import { translateText } from "../../../utils/language"
     import { onDestroy } from "svelte"
     import { audioLevelStore } from "../../stt/stt"
 
     export let state: "loading" | "inactive" | "error" | "listening" | "processing" = "inactive"
+
+    export let paused = false
+    export let resumable = false
+    export let label = "ai.transcription"
 
     let displayedAudioLevel = 0
     let animationFrameId: number
@@ -43,9 +49,14 @@
     })
 </script>
 
-<button class="floating-trigger" on:click aria-label="Expand Speech Recognition Modal">
+<button class="floating-trigger" class:paused class:resumable on:click aria-label={translateText(label)} data-title={translateText(label)}>
     <div class="visual-container">
-        {#if state === "loading"}
+        {#if paused}
+            <div class="paused-orb" aria-hidden="true">
+                <span class="pause-symbol"><Icon id="pause" color="#cbd5e1" white size={1.25} /></span>
+                {#if resumable}<span class="resume-symbol"><Icon id="play" color="#ffffff" white size={1.25} /></span>{/if}
+            </div>
+        {:else if state === "loading"}
             <svg class="mic-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
@@ -91,6 +102,34 @@
         /* Smooth transform without forced layout re-rasterization */
         will-change: transform;
         transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    .floating-trigger:focus-visible {
+        outline: 2px solid var(--text);
+        outline-offset: 5px;
+    }
+    .paused-orb {
+        width: 100%;
+        height: 100%;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: radial-gradient(circle at 30% 30%, #63788a 0%, #4c3d60 48%, #222535 100%);
+    }
+    .pause-symbol,
+    .resume-symbol {
+        display: flex;
+    }
+    .resume-symbol {
+        display: none;
+    }
+    .resumable:hover .pause-symbol,
+    .resumable:focus-visible .pause-symbol {
+        display: none;
+    }
+    .resumable:hover .resume-symbol,
+    .resumable:focus-visible .resume-symbol {
+        display: flex;
     }
 
     /* Outer wrapper containing the clipped visual content */

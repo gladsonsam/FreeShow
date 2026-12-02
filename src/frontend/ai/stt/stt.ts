@@ -1,5 +1,6 @@
 import { get, writable } from "svelte/store"
 import { Main } from "../../../types/IPC/Main"
+import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { MicCapture } from "../../audio/micCapture"
 import { requestMain, sendMain } from "../../IPC/main"
 import { ai, aiSttStatus } from "../../stores"
@@ -109,7 +110,7 @@ export class SpeechToText {
 
     static disable() {
         this.sessionToken++
-        sendMain(Main.AI_LISTEN_STOP)
+        sendMain(Main.AI_LISTEN_STOP, { discard: get(videoPlaybackPriority) })
         this.stopCapture()
     }
 

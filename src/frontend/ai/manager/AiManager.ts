@@ -1,3 +1,4 @@
+import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { get, type Unsubscriber } from "svelte/store"
 import { uid } from "uid"
 import type { AiSuggestion, MatchResult } from "../../../types/ai/Ai"
@@ -14,15 +15,20 @@ import { detectBibleVersion } from "../scripture/BibleVersionDetector"
 import { isReferenceWithin } from "../scripture/references"
 
 export class AiManager {
+    static cancelDetection() {
+        this.latestSearchId++
+    }
+
     private static lastMatch: number = 0
     private static MAX_LLM_REQUEST_AFTER_MATCH = 5000
     private static latestSearchId: number = 0
 
     static async processSTTChunk(chunk: { chunkWithOverlap: string; newWordsCount: number; confidence?: number }) {
+        if (get(videoPlaybackPriority)) return
         this.triggerBackgroundPreload()
 
         const searchId = ++this.latestSearchId
-        const isCancelled = () => searchId !== this.latestSearchId
+        const isCancelled = () => searchId !== this.latestSearchId || get(videoPlaybackPriority)
 
         const stringMatch = await this.stringDetection(chunk.chunkWithOverlap, isCancelled)
         if (isCancelled()) return
@@ -40,6 +46,7 @@ export class AiManager {
 
         // only report to LLM if nothing is auto detected
         const llmMatch = await llmManager.detectMatch(chunk)
+        if (isCancelled()) return
         if (llmMatch) {
             this.newMatch(llmMatch)
             this.lastMatch = Date.now()
@@ -283,3 +290,7 @@ export class AiManager {
         })
     }
 }
+
+videoPlaybackPriority.subscribe((playing) => {
+    if (playing) AiManager.cancelDetection()
+})

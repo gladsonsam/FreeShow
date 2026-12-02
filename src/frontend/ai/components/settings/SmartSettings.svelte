@@ -1,4 +1,8 @@
 <script lang="ts">
+    import { Main } from "../../../../types/IPC/Main"
+    import { requestMain } from "../../../IPC/main"
+    import { resolveSttEngine } from "../../stt/stt"
+    import DetectionStatus from "../shared/DetectionStatus.svelte"
     import MaterialToggleSwitch from "../../../components/inputs/MaterialToggleSwitch.svelte"
     import Tip from "../../../components/main/Tip.svelte"
     import { activePopup, ai, popupData, sttTempDisabled } from "../../../stores"
@@ -10,7 +14,7 @@
 
     $: isEnabled = $ai.enabled
 
-    function updateValue(key: string, value: any) {
+    async function updateValue(key: string, value: any) {
         ai.update((a) => {
             a[key] = value
             return a
@@ -18,17 +22,21 @@
 
         if (key === "enabled" && value) {
             sttTempDisabled.set(false)
-            popupData.set({ mode: "setup" })
+            const engine = resolveSttEngine()
+            const status = await requestMain(Main.AI_GET_STATUS, { engineId: engine })
+            if (!$ai.enabled || status?.[engine]?.ready) return
+            popupData.set({ mode: "transcription" })
             activePopup.set("ai_model_manager")
         }
     }
 </script>
 
-<div class="experimental">EXPERIMENTAL!</div>
+<Tip type="info" value="ai.smart_intro" bottom={16} />
 
 <MaterialToggleSwitch label={translateText("actions.enable_specific", null, ["settings.ai"])} checked={isEnabled} on:change={(e) => updateValue("enabled", e.detail)} />
 
 {#if isEnabled}
+    <div class="live-status"><DetectionStatus /></div>
     <STTOptions />
 
     <AutoScriptureOptions />
@@ -42,10 +50,7 @@
 <TrainingOptions />
 
 <style>
-    .experimental {
-        color: red;
-        text-align: center;
-        font-weight: bold;
-        margin-bottom: 20px;
+    .live-status {
+        margin-top: 16px;
     }
 </style>
