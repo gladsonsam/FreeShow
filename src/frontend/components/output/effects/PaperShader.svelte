@@ -17,17 +17,13 @@
     let mount: ShaderMount | undefined
     let snapshot = ""
     let error = ""
-    let disposed = false
     let version = 0
     let runtime: typeof import("./paperShaderRuntime")
     let snapshotFrame = 0
     let resizeObserver: ResizeObserver
     let currentShader = ""
     let appliedFrame = 0
-    let lastSettings = ""
 
-    // Preview cards release their GL context after taking a still. Only visible
-    // cards create a context, and the cache is bounded across library browsing.
     function disposeMount() {
         cancelAnimationFrame(snapshotFrame)
         resizeObserver?.disconnect()
@@ -45,24 +41,15 @@
                 return
             }
             runtime ||= await import("./paperShaderRuntime")
-            if (disposed || request !== version) return
+            const uniforms = await runtime.getShaderUniforms(item)
+            if (request !== version) return
             if (!mount || currentShader !== item.shader) {
                 disposeMount()
-                const next = await runtime.mountPaperShader(host, item, preview, () => !disposed && request === version)
-                if (!next) return
-                if (disposed || request !== version) {
-                    next.dispose()
-                    return
-                }
-                mount = next
+                mount = runtime.mountPaperShader(host, item, uniforms, preview)
                 currentShader = item.shader
                 appliedFrame = Number(item.params.frame || 0)
-                next.canvasElement.addEventListener("webglcontextlost", contextLost)
-            } else {
-                const uniforms = await runtime.getShaderUniforms(item)
-                if (disposed || request !== version || !mount) return
-                mount.setUniforms(uniforms)
-            }
+                mount.canvasElement.addEventListener("webglcontextlost", contextLost)
+            } else mount.setUniforms(uniforms)
             error = ""
             const frame = Number(item.params.frame || 0)
             if (frame !== appliedFrame) {
@@ -75,7 +62,7 @@
                 resizeObserver = new ResizeObserver(() => {
                     cancelAnimationFrame(snapshotFrame)
                     snapshotFrame = requestAnimationFrame(() => {
-                        if (!mount || disposed || request !== version || !host.clientWidth || !host.clientHeight) return
+                        if (!mount || request !== version || !host.clientWidth || !host.clientHeight) return
                         mount.setFrame(frame)
                         if (!mount.canvasElement.width || !mount.canvasElement.height) return
                         snapshot = mount.canvasElement.toDataURL()
@@ -87,7 +74,7 @@
                 resizeObserver.observe(host)
             }
         } catch (e) {
-            if (disposed || request !== version) return
+            if (request !== version) return
             console.warn("Paper shader could not render", e)
             error = getPaperShader(item.shader) ? "shader.render_error" : "shader.unsupported"
             disposeMount()
@@ -98,14 +85,14 @@
 
     function contextLost(event: Event) {
         event.preventDefault()
+        version++
         error = "shader.render_error"
         disposeMount()
     }
 
     let visible = false
     $: settings = JSON.stringify([item.shader, item.params, item.paused, preview])
-    $: if (visible && settings !== lastSettings) {
-        lastSettings = settings
+    $: if (visible) {
         snapshot = ""
         update(settings)
     }
@@ -120,7 +107,6 @@
         else visible = true
 
         return () => {
-            disposed = true
             version++
             observer.disconnect()
             disposeMount()

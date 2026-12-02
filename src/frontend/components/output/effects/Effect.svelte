@@ -13,8 +13,7 @@
     $: highlightedIndex = edit ? $hoveredEffectItem : null
     $: style = `${effect?.style || ""};background: ${effect?.background || "transparent"};opacity: ${effect?.opacity ?? 1};`
 
-    // Keep neighbouring Canvas effects in one canvas; shader canvases occupy
-    // their exact position in the stack, including between traditional effects.
+    // Preserve layer order while sharing a canvas between adjacent 2D effects.
     function getLayers(items: EffectItem[]) {
         const layers: { index: number; shader?: PaperShaderItem; items: EffectItem[] }[] = []
         items.forEach((item, index) => {

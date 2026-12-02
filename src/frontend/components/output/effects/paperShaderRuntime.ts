@@ -42,7 +42,6 @@ const fragments: Record<string, string> = {
     waves: wavesFragmentShader
 }
 
-// Paper's noise image is embedded in the package, so shaders work offline.
 let noise: Promise<HTMLImageElement> | undefined
 function loadNoise() {
     return (noise ??= new Promise((resolve, reject) => {
@@ -81,11 +80,8 @@ export async function getShaderUniforms(item: PaperShaderItem): Promise<ShaderMo
     return uniforms
 }
 
-export async function mountPaperShader(parent: HTMLElement, item: PaperShaderItem, preview: boolean, isCurrent = () => true) {
+export function mountPaperShader(parent: HTMLElement, item: PaperShaderItem, uniforms: ShaderMountUniforms, preview: boolean) {
     const fragment = fragments[item.shader]
     if (!fragment) throw new Error("shader.unsupported")
-    const uniforms = await getShaderUniforms(item)
-    if (!isCurrent()) return undefined
-    // Start stopped: the component sets speed after attaching lifecycle listeners.
     return new ShaderMount(parent, fragment, uniforms, { preserveDrawingBuffer: true }, 0, Number(item.params.frame || 0), 1, preview ? 320 * 180 : 1920 * 1080)
 }

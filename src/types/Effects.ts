@@ -270,7 +270,6 @@ export interface AssetItem extends EffectItem<"asset"> {
     size: number
 }
 
-// Paper presets contain data only; imported snippets are never executed.
 export type ShaderValue = string | number | boolean | string[]
 export interface PaperShaderItem extends EffectItem<"paper_shader"> {
     shader: string

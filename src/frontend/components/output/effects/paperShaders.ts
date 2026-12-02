@@ -1,17 +1,6 @@
 import type { PaperShaderItem, ShaderValue } from "../../../../types/Effects"
 
-export interface ShaderControl {
-    key: string
-    label: string
-    value: ShaderValue
-    min?: number
-    max?: number
-    step?: number
-    options?: string[]
-    maxColors?: number
-}
-
-export interface PaperShaderDefinition {
+interface PaperShaderDefinition {
     id: string
     component: string
     label: string
@@ -24,8 +13,8 @@ export interface PaperShaderDefinition {
 
 const sizing = { fit: "contain", scale: 1, rotation: 0, offsetX: 0, offsetY: 0, originX: 0.5, originY: 0.5, worldWidth: 0, worldHeight: 0 }
 const patternSizing = { ...sizing, fit: "none" }
+const labels: Record<string, string> = { speed: "edit.speed", fit: "media.fit", rotation: "edit.rotation", offsetY: "edit.vertical_offset", density: "effect.density", bloom: "effect.bloom", count: "edit.count", size: "edit.size", spreading: "effect.spread", length: "edit.length", blur: "edit.blur", fadeOut: "media.fade_out" }
 
-// Shader definitions and supported controls. Background defaults are tailored below.
 export const paperShaders: PaperShaderDefinition[] = [
     {
         id: "pulsing_border",
@@ -61,7 +50,6 @@ export function createPaperShader(id = "mesh_gradient"): PaperShaderItem {
     return { type: "paper_shader", shader: definition.id, params: JSON.parse(JSON.stringify(definition.params)) }
 }
 
-// One distinct starting point per shader. Presets remain normal editable settings.
 export const backgroundPresets = [
     { id: "pulsing_border", name: "shader.pulsing_border", shader: "pulsing_border", params: { colors: ["#40ccff", "#e144df", "#a6a5ff"], colorBack: "#000000", speed: 0.35, thickness: 0.07, smoke: 0.08, scale: 0.85 } },
     { id: "soft_shapes", name: "shader.soft_shapes", shader: "metaballs", params: { colors: ["#ffcc00", "#ff6a00", "#ec53ca", "#7536c4"], colorBack: "#000000", speed: 0.2, count: 10, size: 0.83 } },
@@ -87,13 +75,13 @@ export function createBackgroundPreset(id: string): PaperShaderItem {
     return item
 }
 
-export function getShaderControls(id: string): ShaderControl[] {
+export function getShaderControls(id: string) {
     const definition = getPaperShader(id)
     if (!definition) return []
     return Object.entries(definition.params).map(([key, value]) => {
         const ranges: Record<string, [number, number, number?]> = { speed: [-5, 5], frame: [0, 3600000, 100], scale: [0.01, 10], rotation: [-360, 360, 1], offsetX: [-2, 2], offsetY: [-2, 2], worldWidth: [0, 4096, 1], worldHeight: [0, 4096, 1] }
         const [min, max, step = 0.01] = definition.ranges?.[key] || ranges[key] || [0, 1]
-        return { key, label: `shader.${key}`, value, min, max, step, maxColors: definition.maxColors, options: key === "fit" ? ["none", "contain", "cover"] : definition.options?.[key] }
+        return { key, label: labels[key] || `shader.${key}`, value, min, max, step, maxColors: definition.maxColors, options: key === "fit" ? ["none", "contain", "cover"] : definition.options?.[key] }
     })
 }
 
@@ -101,7 +89,6 @@ function validColor(value: unknown): value is string {
     return typeof value === "string" && value.length <= 100 && (/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(value) || /^(?:rgb|hsl)a?\([\d\s.,%+\-/deg]+\)$/i.test(value) || /^(?:transparent|black|white|red|green|blue)$/i.test(value))
 }
 
-/** Validate saved/imported presets against the controls we actually support. */
 export function normalizeShaderParams(id: string, values: Record<string, unknown>, strict = false): Record<string, ShaderValue> {
     const definition = getPaperShader(id)
     if (!definition) throw new Error("shader.unsupported")
