@@ -1,6 +1,6 @@
 {
     "name": "freeshow",
-    "version": "1.6.8-beta.6",
+    "version": "1.6.8-beta.7",
     "private": true,
     "main": "build/electron/index.js",
     "description": "Show song lyrics and more for free!",
@@ -138,8 +138,8 @@
         "exif": "^0.6.0",
         "express": "^4.21.2",
         "fast-xml-parser": "^5.10.1",
-        "grandiose": "github:ChurchApps/grandiose#d978cc2",
-        "json-bible": "github:ChurchApps/json-bible#be5c245",
+        "grandiose": "github:ChurchApps/grandiose#fb1d7d0",
+        "json-bible": "^1.2.0",
         "jzz": "^1.9.5",
         "libltc-wrapper": "github:bitfocus/libltc-wrapper#9637e39",
         "macadam": "github:vassbo/macadam#1f0b7b4",

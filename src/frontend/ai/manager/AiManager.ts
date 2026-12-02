@@ -74,7 +74,7 @@ export class AiManager {
 
     private static scriptureAlerted: boolean = false
     private static async globalBibleDetection(textChunk: string, isCancelled?: () => boolean) {
-        const activeBibleId = get(drawerTabsData)?.scripture?.activeSubTab
+        let activeBibleId = get(drawerTabsData)?.scripture?.activeSubTab
         if (!activeBibleId) return null
 
         const scriptureData = get(scriptures)[activeBibleId]
