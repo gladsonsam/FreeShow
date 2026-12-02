@@ -18,7 +18,7 @@ export interface Effect {
 }
 
 // | "rain_screen"
-export type EffectType = "circle" | "rectangle" | "triangle" | "wave" | "bubbles" | "stars" | "galaxy" | "rain" | "snow" | "sun" | "lens_flare" | "spotlight" | "aurora" | "bloom" | "fog" | "city" | "rays" | "fireworks" | "confetti" | "candle" | "cycle" | "grass" | "mountains" | "lightning" | "rainbow" | "mesh_gradient" | "asset"
+export type EffectType = "paper_shader" | "circle" | "rectangle" | "triangle" | "wave" | "bubbles" | "stars" | "galaxy" | "rain" | "snow" | "sun" | "lens_flare" | "spotlight" | "aurora" | "bloom" | "fog" | "city" | "rays" | "fireworks" | "confetti" | "candle" | "cycle" | "grass" | "mountains" | "lightning" | "rainbow" | "mesh_gradient" | "asset"
 export interface EffectItem<T extends EffectType = EffectType> {
     type: T
     hidden?: boolean
@@ -268,4 +268,12 @@ export interface RainbowItem extends EffectItem<"rainbow"> {
 export interface AssetItem extends EffectItem<"asset"> {
     path: string
     size: number
+}
+
+// Paper presets contain data only; imported snippets are never executed.
+export type ShaderValue = string | number | boolean | string[]
+export interface PaperShaderItem extends EffectItem<"paper_shader"> {
+    shader: string
+    params: Record<string, ShaderValue>
+    paused?: boolean
 }

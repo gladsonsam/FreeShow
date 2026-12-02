@@ -14,6 +14,8 @@
     import Tabs from "../main/Tabs.svelte"
     import EditValues from "./tools/EditValues.svelte"
     import { effectSections } from "./values/effects"
+    import PaperShaderTools from "./PaperShaderTools.svelte"
+    import { getPaperShader } from "../output/effects/paperShaders"
 
     let tabs: TabsObj = {
         effect: { name: "items.effect", icon: "effects" },
@@ -94,7 +96,7 @@
 
                         <DragItemWrapper index={displayIndex} controller={dragReorder} {isPlaceholder} handleOnly>
                             <div class="item-row context #effect_item" id={index.toString()} data-index={index} on:mouseenter={() => hoveredEffectItem.set(item.hidden ? null : index)} on:mouseleave={() => hoveredEffectItem.set(null)} role="none">
-                                <InputRow arrow={!!editContent} bind:open={openedMenus[index]}>
+                                <InputRow arrow={!!editContent || item.type === "paper_shader"} bind:open={openedMenus[index]}>
                                     <div class="title" style={item.hidden ? "opacity: 0.5;" : ""}>
                                         {#if displayList.length > 1}
                                             <span class="drag_handle" style="display: flex;align-items: center;cursor: grab;opacity: 0.6;padding-right: 8px;">
@@ -102,11 +104,27 @@
                                             </span>
                                         {/if}
 
-                                        <p style="width: 100%;"><T id="effect.{item.type === 'shape' ? item.shape : item.type}" /></p>
+                                        <p style="width: 100%;">
+                                            {#if item.type === "paper_shader"}
+                                                <T id="effect.paper_shader" /> · <T id={getPaperShader(item.shader)?.label || "shader.unsupported"} />
+                                            {:else}
+                                                <T id="effect.{item.type === 'shape' ? item.shape : item.type}" />
+                                            {/if}
+                                        </p>
                                     </div>
 
                                     <svelte:fragment slot="menu">
-                                        {#if editContent}
+                                        {#if item.type === "paper_shader"}
+                                            <PaperShaderTools
+                                                {item}
+                                                on:change={(e) => {
+                                                    effects.update((a) => {
+                                                        if (a[effectId]?.items[index]) a[effectId].items[index] = e.detail
+                                                        return a
+                                                    })
+                                                }}
+                                            />
+                                        {:else if editContent}
                                             <EditValues sections={editContent} {item} on:change={(e) => valueChanged(e.detail, index)} />
                                         {/if}
                                     </svelte:fragment>

@@ -1,65 +1,34 @@
 <script lang="ts">
-    import { onDestroy, onMount } from "svelte"
-    import type { Effect } from "../../../../types/Effects"
-    import { currentWindow, effects, hoveredEffectItem } from "../../../stores"
-    import { clone, getChangedKeys } from "../../helpers/array"
-    import { EffectRender } from "./effectRenderer"
+    import type { Effect, EffectItem, PaperShaderItem } from "../../../../types/Effects"
+    import { effects, hoveredEffectItem } from "../../../stores"
+    import CanvasEffect from "./CanvasEffect.svelte"
+    import PaperShader from "./PaperShader.svelte"
 
     export let effect: (Effect & { id?: string }) | undefined
     export let preview = false
     export let edit = false
 
-    $: if (renderer) renderer.highlightedIndex = edit ? $hoveredEffectItem : null
-
     let items: any[]
-    $: items = effect?.items || [] // .filter((a) => !a.hidden)
+    $: items = effect?.items || []
+    $: highlightedIndex = edit ? $hoveredEffectItem : null
+    $: style = `${effect?.style || ""};background: ${effect?.background || "transparent"};opacity: ${effect?.opacity ?? 1};`
 
-    let canvasElem: HTMLCanvasElement | undefined
-    let renderer: any
-    let mounted = false
-    onMount(() => {
-        if (!canvasElem) return
-
-        renderer = new EffectRender(canvasElem, items, preview)
-        // renderer.dayNightCycle = { speed: 15 }
-
-        previousItems = clone(items)
-        mounted = true
-        // return () => renderer.stop()
-    })
-
-    $: style = `${effect?.style};background: ${effect?.background};opacity: ${effect?.opacity ?? 1};`
-    $: if (style && canvasElem) canvasElem.style = style
-
-    onDestroy(() => {
-        renderer?.stop()
-    })
-
-    let previousItems: any[] = []
-    $: if (items) update()
-    function update() {
-        if (!renderer || !canvasElem || !mounted) return
-
-        // find out which key has changed
-        let _changedKeys = getChangedKeys(
-            items.filter((a) => !a.hidden),
-            previousItems.filter((a) => !a.hidden)
-        )
-
-        // item added, removed, reordered, or hidden
-        if (items.length !== previousItems.length || items.some((it, i) => it.type !== previousItems[i]?.type || it.hidden !== previousItems[i]?.hidden)) {
-            renderer?.stop()
-            renderer = new EffectRender(canvasElem, items, preview)
-            previousItems = clone(items)
-            return
-        }
-
-        const changedKeys = _changedKeys.filter((a) => a.key !== "x" && a.key !== "y" && a.key !== "offset")
-
-        previousItems = clone(items)
-
-        renderer.updateItems(items, !changedKeys.length)
+    // Keep neighbouring Canvas effects in one canvas; shader canvases occupy
+    // their exact position in the stack, including between traditional effects.
+    function getLayers(items: EffectItem[]) {
+        const layers: { index: number; shader?: PaperShaderItem; items: EffectItem[] }[] = []
+        items.forEach((item, index) => {
+            if (item.type === "paper_shader") {
+                if (!item.hidden) layers.push({ index, shader: item as PaperShaderItem, items: [] })
+            } else {
+                const previous = layers[layers.length - 1]
+                if (previous && !previous.shader) previous.items.push(item)
+                else layers.push({ index, items: [item] })
+            }
+        })
+        return layers
     }
+    $: layers = getLayers(items)
 
     let pressed = false
     let movedIndex = -1
@@ -122,8 +91,17 @@
 
 <svelte:window on:mousemove={mousemove} on:mouseup={mouseup} />
 
-<!-- data-animated: keeps the page busy (MainOutput.svelte) -->
-<canvas bind:this={canvasElem} data-animated></canvas>
+<div class="effect" {style}>
+    {#each layers as layer, i (i)}
+        <div class="layer" style:opacity={highlightedIndex !== null && (layer.shader ? highlightedIndex !== layer.index : !layer.items.includes(items[highlightedIndex])) ? 0.7 : 1}>
+            {#if layer.shader}
+                <PaperShader item={layer.shader} {preview} showError={edit || preview} />
+            {:else}
+                <CanvasEffect items={layer.items} {preview} highlightedIndex={highlightedIndex === null ? null : layer.items.indexOf(items[highlightedIndex])} />
+            {/if}
+        </div>
+    {/each}
+</div>
 
 <!-- move boxes -->
 {#if edit}
@@ -145,13 +123,12 @@
 {/if}
 
 <style>
-    canvas {
+    .effect,
+    .layer {
+        position: absolute;
+        inset: 0;
         width: 100%;
         height: 100%;
-
-        background: transparent;
-
-        border: none;
     }
 
     .mover {

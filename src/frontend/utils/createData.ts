@@ -1,3 +1,4 @@
+import { createBackgroundPreset } from "../components/output/effects/paperShaders"
 import { get } from "svelte/store"
 import type { Effect } from "../../types/Effects"
 import type { MainFilePaths } from "../../types/Main"
@@ -377,6 +378,14 @@ function getDefaultEffects() {
         style: "",
         background: "#000000",
         items: [{ type: "mesh_gradient", speed: 1, motion: 0.07, density: 6, grain: 0, colors: ["#150f10", "#0b1310", "#170e08", "#0c1016", "#16120d", "#111212", "#08160d", "#1f0b0b", "#031920", "#1c1300", "#050e13", "#110e08", "#1a1212", "#0e1e1e", "#210c00", "#091729", "#24190d", "#141d1b", "#071213", "#53432f", "#000f0e", "#28070b", "#234736", "#302226", "#696e67", "#2c2511", "#0f1512", "#a9ba94", "#c3bea6", "#1d2e1c", "#2e3b33", "#91917a", "#326e1a", "#a09686", "#a0c4a3", "#52573d"] }] as any[]
+    }
+
+    for (const [id, name, shader] of [
+        ["paper_mesh", "Lagoon", "evening"],
+        ["paper_grain", "Sunset Grain", "dusk"],
+        ["paper_rays", "Soft Light", "soft_light"]
+    ]) {
+        a[id] = { name, isDefault: true, placeUnderSlide: true, color: null, style: "", background: "#000000", items: [createBackgroundPreset(shader)] }
     }
 
     return a
