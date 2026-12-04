@@ -189,8 +189,9 @@
         /* background: var(--primary-darkest); */
     }
 
-    .fill.hideCursor {
-        cursor: none;
+    .fill.hideCursor,
+    .fill.hideCursor :global(*) {
+        cursor: none !important;
     }
 
     .fontPreload {
