@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import WebSocket, { WebSocketServer } from "ws"
 import { ObsCapture, obsAuthentication } from "./ObsCapture"
 describe("read-only OBS timing capture", () => {
@@ -50,5 +50,30 @@ describe("read-only OBS timing capture", () => {
             for (const client of server.clients) client.terminate()
             await new Promise<void>((resolve) => server.close(() => resolve()))
         }
+    })
+    // The order OBS really answers in, seen on the church PC
+    it("knows a recording is over although OBS briefly still says it is active", () => {
+        vi.useFakeTimers()
+        const capture = new ObsCapture("ws://unused", "", () => {}) as any
+        const event = (outputState: string, outputActive: boolean) => capture.message({ op: 5, d: { eventType: "RecordStateChanged", eventData: { outputState, outputActive } } })
+        const sample = (outputActive: boolean) => {
+            vi.advanceTimersByTime(2000)
+            capture.pending.set("1", { type: "GetRecordStatus", sentUtcMs: Date.now() })
+            capture.message({ op: 7, d: { requestId: "1", requestStatus: { result: true }, responseData: { outputActive } } })
+            return capture.recording
+        }
+        vi.advanceTimersByTime(10000)
+        event("OBS_WEBSOCKET_OUTPUT_STARTING", false)
+        expect(sample(false)).toBe(true)
+        event("OBS_WEBSOCKET_OUTPUT_STARTED", true)
+        expect(sample(true)).toBe(true)
+        event("OBS_WEBSOCKET_OUTPUT_STOPPED", false)
+        expect(sample(true)).toBe(false)
+        expect(sample(false)).toBe(false)
+        // attached mid-recording, then the stopped event got lost
+        vi.advanceTimersByTime(10000)
+        expect(sample(true)).toBe(true)
+        expect([sample(false), sample(false), sample(false)]).toEqual([true, true, false])
+        vi.useRealTimers()
     })
 })

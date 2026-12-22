@@ -1,5 +1,6 @@
 import WebSocket from "ws"
 import { createHash, randomUUID } from "node:crypto"
+const SETTLE_MS = 5000
 export function obsAuthentication(password: string, salt: string, challenge: string) {
     const hash = (value: string) => createHash("sha256").update(value).digest("base64")
     return hash(hash(password + salt) + challenge)
@@ -13,6 +14,8 @@ export class ObsCapture {
     private stopped = false
     private counter = 0
     private recordingId = ""
+    private stoppedUtcMs = 0
+    private inactiveSamples = 0
     connected = false
     constructor(
         private url: string,
@@ -59,16 +62,25 @@ export class ObsCapture {
             const state = data.eventData?.outputState || ""
             if (!this.recordingId && (data.eventType === "RecordFileChanged" || data.eventData?.outputActive || /STARTING|STARTED/.test(state))) this.recordingId = randomUUID()
             this.record("obs_record_event", { recordingId: this.recordingId || null, event: data.eventType, ...data.eventData })
-            if (/STOPPED$/.test(state)) this.recordingId = ""
+            this.inactiveSamples = 0
+            if (/STOPPED$/.test(state)) {
+                this.recordingId = ""
+                this.stoppedUtcMs = Date.now()
+            }
             this.request("GetRecordStatus")
         } else if (message.op === 7) {
             const request = this.pending.get(data.requestId)
             if (!request) return
             this.pending.delete(data.requestId)
             const receivedUtcMs = Date.now()
-            const active = request.type === "GetRecordStatus" && data.responseData?.outputActive
+            const isStatus = request.type === "GetRecordStatus" && !!data.requestStatus?.result
+            // OBS still answers "active" for a moment after its stopped event
+            const active = isStatus && data.responseData?.outputActive && receivedUtcMs - this.stoppedUtcMs > SETTLE_MS
             const attachedMidRecording = !!active && !this.recordingId
             if (attachedMidRecording) this.recordingId = randomUUID()
+            // The stopped event can be missed. One inactive answer is normal while a recording starts.
+            if (isStatus) this.inactiveSamples = data.responseData?.outputActive ? 0 : this.inactiveSamples + 1
+            if (this.inactiveSamples >= 3) this.recordingId = ""
             this.record("obs_record_sample", { recordingId: this.recordingId || null, attachedMidRecording, request: request.type, sentUtcMs: request.sentUtcMs, receivedUtcMs, roundTripMs: receivedUtcMs - request.sentUtcMs, success: !!data.requestStatus?.result, code: data.requestStatus?.code, ...data.responseData })
         }
     }
