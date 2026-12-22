@@ -1,4 +1,5 @@
 import { videoPlaybackPriority } from "../../audio/playbackPriority"
+import { heardText } from "../../audio/lyrics/heardWords"
 import { songRecognitionController } from "../../audio/lyrics/songRecognitionController"
 import { get } from "svelte/store"
 import { ai, sttTranscript } from "../../stores"
@@ -33,7 +34,9 @@ export class Transcript {
 
         songRecognitionController.receive(part)
 
-        const textPart = part.text.trim()
+        // Sound labels such as "[Music]" are not speech, but used to be matched to Bible verses.
+        const textPart = heardText(part.text)
+        if (!textPart && !part.interim) return
 
         sttTranscript.update((t) => {
             if (part.interim) return { ...t, unprocessed: textPart }

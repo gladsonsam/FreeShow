@@ -1,3 +1,4 @@
+import { getActiveLyricsOutput } from "../../audio/lyrics/activeOutput"
 import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { get, type Unsubscriber } from "svelte/store"
 import { uid } from "uid"
@@ -7,7 +8,7 @@ import { startScripture } from "../../components/actions/apiHelper"
 import { keysToID } from "../../components/helpers/array"
 import { getFirstActiveOutput } from "../../components/helpers/output"
 import { setActiveScripture } from "../../converters/bible"
-import { ai, aiSmartAction, aiSuggestions, drawerTabsData, outputs, scriptures } from "../../stores"
+import { ai, aiSmartAction, aiSuggestions, categories, drawerTabsData, outputs, scriptures, shows } from "../../stores"
 import { logTrainingEvent } from "../../training/events"
 import { newToast } from "../../utils/common"
 import { getLLMManager } from "../llm/llmManager"
@@ -104,6 +105,9 @@ export class AiManager {
         // reference type matches stays on the active scripture
         if (match.scriptureMatchType !== "content") return match
 
+        // Lyrics quote the Bible all the time. While a song is up, only an explicit reference counts.
+        if (this.isSongOnScreen()) return null
+
         let highestConfidence = match.confidence || 0
 
         // Non-blocking concurrent scan
@@ -121,6 +125,12 @@ export class AiManager {
         )
 
         return match
+    }
+
+    private static isSongOnScreen() {
+        const slide = getActiveLyricsOutput(get(outputs))?.slide
+        const category = slide?.id ? get(shows)[slide.id]?.category || "" : ""
+        return category === "song" || get(categories)[category]?.icon === "song"
     }
 
     private static async bibleDetection(id: string, textChunk: string, isCancelled?: () => boolean) {

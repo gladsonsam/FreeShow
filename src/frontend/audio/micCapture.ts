@@ -167,7 +167,9 @@ export class MicCapture {
             const inputs = devices.filter((d) => d.kind === "audioinput" && d.deviceId !== "default")
 
             if (!inputs.length) return { id: saved, label: "" }
-            const known = (saved && inputs.find((d) => d.deviceId === saved)) || (savedLabel && inputs.find((d) => d.label === savedLabel))
+            // ids change when Windows or the app profile is reinstalled, names don't
+            const byId = saved ? inputs.find((d) => d.deviceId === saved) : undefined
+            const known = savedLabel && byId?.label !== savedLabel ? inputs.find((d) => d.label === savedLabel) || byId : byId
             if (known) return { id: known.deviceId, label: known.label }
 
             const virtualDefault = devices.find((d) => d.deviceId === "default")

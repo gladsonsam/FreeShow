@@ -59,6 +59,37 @@ function operatorTimeline(rows: any[], outputId: string) {
     return timeline
 }
 
+// Scripture is shown as a temporary slide, with the reference as text on it: "James 1:9-11NKJV".
+const REFERENCE = /((?:[1-3]\s)?[\p{L}\p{M}][\p{L}\p{M} ]*?) (\d+):(\d+)(?:-(\d+))?/u
+const parseReference = (text: string) => {
+    const [, book, chapter, from, to] = text.match(REFERENCE) || []
+    // "Psalm" or "Psalms" depends on the translation
+    return book ? { text: `${book} ${chapter}:${from}${to ? `-${to}` : ""}`, chapter: `${book.trim().toLowerCase().replace(/s$/, "")} ${chapter}` } : null
+}
+function operatorScripture(rows: any[], outputId: string) {
+    const shown: { utc: number; text: string; chapter: string }[] = []
+    for (const { type, data, utcMs } of rows) {
+        const slide = type === "output_state" && data.outputId === outputId && data.state?.slide
+        if (!slide || slide.id !== "temp") continue
+        const texts = (slide.tempItems || []).map((item: any) => (item.lines || []).flatMap((line: any) => (line.text || []).map((part: any) => part.value || "")).join(""))
+        const reference = parseReference(texts[texts.length - 1] || "")
+        if (reference && shown[shown.length - 1]?.text !== reference.text) shown.push({ utc: data.observedUtcMs || utcMs, ...reference })
+    }
+    return shown
+}
+// What the app logged live, against the passages the operator put up around the same time.
+function compareScripture(rows: any[], outputId: string, start: number, end: number) {
+    const inside = <T extends { utc: number }>(list: T[]) => list.filter(({ utc }) => utc >= start && utc <= end)
+    const operator = operatorScripture(rows, outputId)
+    const popups = inside(rows.filter((row) => row.type === "scripture_suggestion" && row.data.type === "scripture").flatMap((row) => ({ utc: row.utcMs as number, kind: row.data.scriptureMatchType === "content" ? "quote" : "reference", text: row.data.content as string, chapter: parseReference(row.data.content)?.chapter })))
+    const near = (a: { utc: number; chapter?: string }, b: { utc: number; chapter?: string }) => a.chapter === b.chapter && Math.abs(a.utc - b.utc) < 5 * 60000
+    const passages = inside(operator).filter((entry, i, all) => all.findIndex((other) => other.chapter === entry.chapter && Math.abs(other.utc - entry.utc) < 5 * 60000) === i)
+    return {
+        popups: popups.map((popup) => ({ ...popup, shownByOperator: operator.some((entry) => near(popup, entry)) })),
+        passages: passages.map((passage) => ({ ...passage, detected: popups.some((popup) => near(popup, passage)) }))
+    }
+}
+
 function loadLibrary(dir: string, before: number): AdvisorDocument[] {
     const shows = readJson(join(dir, "shows.json"))
     const text = readJson(join(dir, "cache.json")).text
@@ -205,6 +236,7 @@ async function main() {
         if (hit) lags.push((hit.utc - entry.utc) / 1000)
     })
     lags.sort((a, b) => a - b)
+    const scripture = compareScripture(rows, option("--output-id") || "default", start, end)
     const percent = (part: number, whole: number) => (whole ? Math.round((100 * part) / whole) : null)
     const report = {
         project: project?.name,
@@ -213,11 +245,14 @@ async function main() {
         plannedSongs: planned.filter((id: string) => documents.some((doc) => doc.id === id)).length,
         suggestions: { shown: suggestions.length, helpful: suggestions.filter((s) => s.verdict === "HELPFUL").length, unwanted: suggestions.filter((s) => s.verdict !== "HELPFUL").length },
         slides: { songMinutes: Math.round(songSeconds / 60), sameWordsAsOperatorPercent: percent(agreed, songSeconds), ifNeverAdvancedPercent: percent(firstSlideOnly, songSeconds), operatorChanges: changes, followed: lags.length, medianLagSeconds: lags[Math.floor(lags.length / 2)] ?? null, slowestTenthSeconds: lags[Math.floor(lags.length * 0.9)] ?? null },
+        scripture: { suggested: scripture.popups.length, shownByOperator: scripture.popups.filter((popup) => popup.shownByOperator).length, operatorPassages: scripture.passages.length, detected: scripture.passages.filter((passage) => passage.detected).length },
         reasons
     }
     for (const s of suggestions) console.log(clock(s.utc), s.verdict, s.title)
+    for (const s of scripture.popups) console.log(clock(s.utc), s.shownByOperator ? "HELPFUL" : "UNWANTED", s.text, `(${s.kind})`)
+    for (const s of scripture.passages) if (!s.detected) console.log(clock(s.utc), "MISSED", s.text)
     console.log(JSON.stringify(report, null, 2))
-    if (option("--report")) writeFileSync(resolve(option("--report")), JSON.stringify({ log: basename(log), ...report, suggestionList: suggestions }, null, 2))
+    if (option("--report")) writeFileSync(resolve(option("--report")), JSON.stringify({ log: basename(log), ...report, suggestionList: suggestions, scriptureList: scripture }, null, 2))
 }
 main().catch((error) => {
     console.error(error)

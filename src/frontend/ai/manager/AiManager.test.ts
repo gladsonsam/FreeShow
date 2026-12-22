@@ -15,11 +15,11 @@ vi.mock("../scripture/BibleCacheManager", () => ({ BibleCacheManager: { getCache
 vi.mock("../../training/events", () => ({ logTrainingEvent: h.log }))
 vi.mock("../../stores", async () => {
     const { writable } = await import("svelte/store")
-    return { ai: writable({}), aiSmartAction: writable(null), aiSuggestions: writable([]), outputs: writable({}), drawerTabsData: writable({ scripture: { activeSubTab: "bilingual" } }), scriptures: writable({ bilingual: { name: "NKJ + SMB", collection: { versions: ["english", "malayalam"] } }, english: { name: "NKJV" }, malayalam: { name: "SMB" } }) }
+    return { ai: writable({}), aiSmartAction: writable(null), aiSuggestions: writable([]), outputs: writable({}), shows: writable({ song: { category: "song" } }), categories: writable({}), drawerTabsData: writable({ scripture: { activeSubTab: "bilingual" } }), scriptures: writable({ bilingual: { name: "NKJ + SMB", collection: { versions: ["english", "malayalam"] } }, english: { name: "NKJV" }, malayalam: { name: "SMB" } }) }
 })
 import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { AiManager } from "./AiManager"
-import { ai, aiSuggestions, drawerTabsData } from "../../stores"
+import { ai, aiSuggestions, drawerTabsData, outputs } from "../../stores"
 import { get } from "svelte/store"
 describe("scripture suggestions with bilingual collections", () => {
     afterEach(() => {
@@ -57,6 +57,18 @@ describe("scripture suggestions with bilingual collections", () => {
         expect(h.getCache).not.toHaveBeenCalledWith("bilingual")
         expect(publish).toHaveBeenCalledWith(expect.objectContaining({ content: "Ecclesiastes 3:11", scriptureTranslation: "malayalam" }))
         expect(get(drawerTabsData).scripture.activeSubTab).toBe("bilingual")
+    })
+    it("ignores Bible phrases in lyrics while a song is on screen, but not a spoken reference", async () => {
+        ;(outputs as any).set({ main: { enabled: true, active: true, out: { slide: { id: "song" } } } })
+        let match: any = { type: "scripture", content: "Psalm 146:1", confidence: 98, scriptureMatchType: "content" }
+        h.getCache.mockImplementation(async (id: string) => (id === "english" ? { search: async () => match } : null))
+        const publish = vi.spyOn(AiManager, "newMatch").mockImplementation(() => {})
+        await AiManager.processSTTChunk({ chunkWithOverlap: "praise the Lord O my soul", newWordsCount: 6 })
+        expect(publish).not.toHaveBeenCalled()
+        match = { type: "scripture", content: "John 3:16", confidence: 98 }
+        await AiManager.processSTTChunk({ chunkWithOverlap: "John 3:16", newWordsCount: 2 })
+        expect(publish).toHaveBeenCalledWith(expect.objectContaining({ content: "John 3:16" }))
+        ;(outputs as any).set({})
     })
     it("only records suggestions in quiet mode", () => {
         ;(ai as any).set({ enabled: true, quiet: true })

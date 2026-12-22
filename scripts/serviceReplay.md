@@ -30,6 +30,8 @@ Options:
 - `slides.sameWordsAsOperatorPercent`: share of song time when the predicted slide had the same words as the operator's. Compare with `ifNeverAdvancedPercent`, the score for doing nothing.
 - `slides.medianLagSeconds`: positive means later than the operator.
 
+- `scripture`: suggestions the app logged live, and how many were in a chapter the operator showed within five minutes. `operatorPassages` and `detected` are the reverse: passages the operator showed, and how many the app heard. This part needs a journal recorded with Smart detection on; it is not recomputed from audio.
+
 The operator is the reference, not the truth. They can be late, or skip a slide on purpose.
 
 Tune on some services and keep others aside. A service that was used to pick thresholds says little about the next one.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { heardWords } from "./heardWords"
+import { heardText, heardWords } from "./heardWords"
 import { SongAdvisor, type AdvisorDocument, type LiveSong } from "./songAdvisor"
 
 // Transcripts are what the recognizer really heard on 4 December 2026, when suggestions had to be switched off.
@@ -99,5 +99,9 @@ describe("heard words", () => {
     it("drops bracketed sound labels in any script and keeps real refrains", () => {
         expect(heardWords("(music) [സംഗീതം] （音楽） ♪ I sing ♪")).toEqual(["i", "sing"])
         expect(heardWords("holy holy holy holy holy is the Lamb")).toEqual(["holy", "holy", "is", "the", "lamb"])
+    })
+    it("leaves nothing of a window of labels for the scripture search, and keeps speech readable", () => {
+        expect(heardText("[Music] (music) [MUSIC PLAYING] (upbeat music) ♪ ♪")).toBe("")
+        expect(heardText("Praise the Lord. Praise the Lord. Praise the Lord. Praise the Lord. Turn to John 3:16.")).toBe("Praise the Lord. Praise the Lord. Turn to John 3:16.")
     })
 })

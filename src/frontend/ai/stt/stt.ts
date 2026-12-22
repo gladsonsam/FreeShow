@@ -75,16 +75,16 @@ export class SpeechToText {
         this.stopCapture()
 
         const savedDeviceId = get(ai).stt?.micDeviceId || ""
-        const { id: deviceId, label } = await MicCapture.resolveDevice(savedDeviceId, get(ai).stt?.micDeviceLabel)
-        logTrainingEvent("microphone", {
-            label,
-            isSavedInput: !savedDeviceId || deviceId === savedDeviceId || label === get(ai).stt?.micDeviceLabel
-        })
+        const savedLabel = get(ai).stt?.micDeviceLabel || ""
+        const { id: deviceId, label } = await MicCapture.resolveDevice(savedDeviceId, savedLabel)
+        const isSavedInput = savedLabel ? label === savedLabel : !savedDeviceId || deviceId === savedDeviceId
+        logTrainingEvent("microphone", { label, savedLabel, isSavedInput })
 
         if (token !== this.sessionToken) return { ok: false, aborted: true }
 
         // Mute store update during initialization to avoid re-triggering component reactivity loop
-        if (deviceId && deviceId !== savedDeviceId) {
+        // A stand-in for a chosen input that is missing right now must not replace that choice
+        if (deviceId && deviceId !== savedDeviceId && (!savedLabel || isSavedInput)) {
             const currentAi = get(ai)
             if (currentAi?.stt) {
                 currentAi.stt.micDeviceId = deviceId
