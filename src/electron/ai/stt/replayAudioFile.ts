@@ -10,6 +10,8 @@ export interface AudioReplayOptions {
     modelDir: string
     ffmpeg?: string
     language?: string
+    fromMs?: number
+    toMs?: number
     signal?: AbortSignal
     onSegment: (segment: TranscriberSegment, processedMs: number) => void
     engine?: "nemotron" | "whisper"
@@ -29,7 +31,7 @@ export async function replayAudioFile(options: AudioReplayOptions) {
     }
     const driver = options.engine === "whisper" ? new WhisperLyricsDriver(optionsForDriver) : new NemotronDriver(optionsForDriver)
     await driver.start()
-    const process = spawn(options.ffmpeg || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", options.file, "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
+    const process = spawn(options.ffmpeg || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", ...(options.fromMs ? ["-ss", String(options.fromMs / 1000)] : []), ...(options.toMs ? ["-t", String((options.toMs - (options.fromMs || 0)) / 1000)] : []), "-i", options.file, "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
     let stderr = ""
     process.stderr.on("data", (data) => {
         stderr = (stderr + data.toString()).slice(-4000)

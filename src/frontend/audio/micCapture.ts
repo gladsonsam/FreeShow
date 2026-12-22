@@ -158,20 +158,26 @@ export class MicCapture {
     // The first enumerated input is often not the expected one (e.g. a Continuity iPhone),
     // so fall back to whatever device backs the "default" entry.
     static async resolveDeviceId(saved: string): Promise<string> {
+        return (await this.resolveDevice(saved)).id
+    }
+
+    static async resolveDevice(saved: string, savedLabel = ""): Promise<{ id: string; label: string }> {
         try {
             const devices = await navigator.mediaDevices.enumerateDevices()
             const inputs = devices.filter((d) => d.kind === "audioinput" && d.deviceId !== "default")
 
-            if (!inputs.length) return saved
-            if (saved && inputs.some((d) => d.deviceId === saved)) return saved
+            if (!inputs.length) return { id: saved, label: "" }
+            const known = (saved && inputs.find((d) => d.deviceId === saved)) || (savedLabel && inputs.find((d) => d.label === savedLabel))
+            if (known) return { id: known.deviceId, label: known.label }
 
             const virtualDefault = devices.find((d) => d.deviceId === "default")
             const systemDefault = virtualDefault?.groupId ? inputs.find((d) => d.groupId === virtualDefault.groupId) : undefined
 
-            return systemDefault?.deviceId || inputs[0].deviceId
+            const fallback = systemDefault || inputs[0]
+            return { id: fallback.deviceId, label: fallback.label }
         } catch (err) {
             console.error("Could not enumerate microphones:", err)
-            return saved
+            return { id: saved, label: "" }
         }
     }
 

@@ -1,11 +1,12 @@
 <script lang="ts">
-    import { songRecognition } from "../../../audio/lyrics/songRecognitionController"
+    import { songRecognition, songRecognitionController } from "../../../audio/lyrics/songRecognitionController"
     import { ai, aiSttStatus, activePage, activePopup, settingsTab, sttTempDisabled } from "../../../stores"
     import { openShow } from "../../helpers/show"
     import MaterialButton from "../../inputs/MaterialButton.svelte"
     import T from "../../helpers/T.svelte"
     function open(id: string) {
         openShow(id)
+        songRecognitionController.opened(id)
         activePage.set("show")
         activePopup.set(null)
     }
@@ -31,8 +32,7 @@
         <div class="candidate">
             <div>
                 <strong>{candidate.title}</strong>
-                {#if candidate.slide}<p><T id="settings.auto_lyrics_recognition_possible_slide" /> {candidate.slide.index + 1}{candidate.slide.ambiguous ? " · ?" : ""}</p>{/if}
-                <p>{candidate.slide?.text || candidate.excerpt}</p>
+                <p>{candidate.excerpt}</p>
             </div>
             <MaterialButton on:click={() => open(candidate.id)}><T id="settings.auto_lyrics_recognition_open" /></MaterialButton>
         </div>

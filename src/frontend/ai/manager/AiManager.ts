@@ -8,6 +8,7 @@ import { keysToID } from "../../components/helpers/array"
 import { getFirstActiveOutput } from "../../components/helpers/output"
 import { setActiveScripture } from "../../converters/bible"
 import { ai, aiSmartAction, aiSuggestions, drawerTabsData, outputs, scriptures } from "../../stores"
+import { logTrainingEvent } from "../../training/events"
 import { newToast } from "../../utils/common"
 import { getLLMManager } from "../llm/llmManager"
 import { BibleCacheManager } from "../scripture/BibleCacheManager"
@@ -88,7 +89,7 @@ export class AiManager {
         const localIds = new Set(this.getLocalScriptureIds())
         const activeBibleIds = [...new Set(scriptureData?.collection?.versions || [activeBibleId])].filter((id) => localIds.has(id))
         if (!activeBibleIds.length) {
-            if (!this.scriptureAlerted) newToast("Please use a local Bible instead of an API Bible for the auto detection!")
+            if (!this.scriptureAlerted && !get(ai).quiet) newToast("Please use a local Bible instead of an API Bible for the auto detection!")
             this.scriptureAlerted = true
             return null
         }
@@ -148,6 +149,17 @@ export class AiManager {
             confidence: match.confidence
         }
         if (match.scriptureIsNewTranslation) suggestionDraft.scriptureTranslation = match.scriptureTranslation
+
+        const { type, content, confidence, scriptureMatchType, scriptureTranslation } = match
+        logTrainingEvent("scripture_suggestion", {
+            type,
+            content,
+            confidence,
+            scriptureMatchType,
+            scriptureTranslation,
+            visible: !get(ai).quiet
+        })
+        if (get(ai).quiet) return
 
         const trigger = () => this.triggerMatchAction(match)
 

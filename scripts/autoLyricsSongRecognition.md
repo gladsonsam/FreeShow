@@ -26,13 +26,22 @@ FFmpeg decodes the original recording transiently to 16 kHz mono PCM, then feeds
 
 ## Matching and behavior
 
-Text-bearing songs in song-icon categories are searchable; archived categories and presentations are excluded. An off-thread index shortlists by word rarity and ranks ordered lyric overlap. Titles label results but do not supply lyric evidence. Current-window evidence is combined with up to thirty seconds of source-audio context. A continuity rule reduces weak song switches. Active-project arrangements receive preference only among sufficiently similar versions of the same song; global library search remains available.
+Text-bearing songs in song-icon categories are searchable; archived categories and presentations are excluded. An off-thread index shortlists by word rarity and ranks ordered lyric overlap. Titles label results but do not supply lyric evidence. Current-window evidence is combined with up to thirty seconds of context. Sound labels and decoder loops are removed first (`heardWords.ts`).
 
-Slide matching uses native active layouts, child slides and project layout overrides. Repeated matching slides retain ambiguity and alternatives. A possible matching slide is not a verified ideal projection cue. Recognizer errors, shared refrains and duplicate arrangements can produce wrong songs or slides.
+`songAdvisor.ts` decides whether to interrupt the operator, and normally does not:
+
+- The song on screen is never suggested, nor is another copy of it. Copies are recognized by shared lyrics, not by title.
+- Another song has to explain the words clearly better than the one on screen, in two passages in a row. Songs in the open project need less evidence than the rest of the library.
+- Each song is suggested once. It is not repeated within ten minutes of being shown or suggested, nor after being dismissed.
+- Among copies, the project's version wins, then the one most recently used.
+
+While a song is on screen, `slideFollower.ts` estimates which slide is being sung. That estimate is only logged; it does not change outputs.
+
+**Quiet mode** (Settings, Smart) listens and logs but shows and presents nothing. Use it for a few services, then compare with `npm run test:service` (`scripts/serviceReplay.md`) before turning suggestions back on.
 
 Unicode normalization and word segmentation avoid an English-only index design. English singing is the initial acoustic evaluation target. The recognition engine language setting controls the recognizer; it does not establish quality across supported app languages.
 
-Only finalized live events enter the index. Live results expire twelve seconds after receipt, with stale worker replies and deleted shows rejected. Live Whisper uses acknowledged audio blocks and keeps at most twelve seconds waiting for a busy recognizer. When overloaded, older queued samples are dropped and the driver advances its source clock, rather than slowly replaying the entire service. Pausing, disabling or changing inputs invalidates stale startup results. Missing-model recovery retries when the download finishes. Development audio replays use source-audio timestamps and do not open a microphone or interact with audience outputs.
+Only finalized live events enter the index. Results older than twelve seconds are not shown, a suggestion stays for twenty-five, and deleted shows are rejected. Live Whisper uses acknowledged audio blocks and keeps at most twelve seconds waiting for a busy recognizer. When overloaded, older queued samples are dropped and the driver advances its source clock, rather than slowly replaying the entire service. Pausing, disabling or changing inputs invalidates stale startup results. Missing-model recovery retries when the download finishes. Development audio replays use source-audio timestamps and do not open a microphone or interact with audience outputs.
 
 ## Development integration
 

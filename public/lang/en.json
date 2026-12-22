@@ -1579,7 +1579,8 @@
         "auto_lyrics_suggested_song": "Suggested song",
         "training_capture": "Training data capture",
         "training_capture_enable": "Log slide changes for training",
-        "training_capture_obs": "Capture OBS recording timestamps"
+        "training_capture_obs": "Capture OBS recording timestamps",
+        "training_capture_audio": "Record the audio Smart detection hears"
     },
     "gpu": {
         "no_acceleration": "Graphics acceleration is unavailable",
@@ -1912,6 +1913,8 @@
         "confidence_highest": "If confident",
         "confidence_high": "If high confidence",
         "confidence_medium": "If medium confidence",
+        "quiet": "Quiet mode",
+        "quiet_hint": "Listens and logs what it would have suggested, but never shows or presents anything. Use this to check accuracy before trusting suggestions.",
         "smart_intro": "Detect songs and scripture from live audio. Detection pauses automatically during video playback.",
         "microphone_input": "Microphone input",
         "system_microphone": "System default microphone",
@@ -1936,7 +1939,7 @@
         "pause_detection": "Pause",
         "resume_detection": "Resume",
         "retry_detection": "Retry",
-        "capture_hint": "Save output changes and transcripts locally for review. Transcription must be running to capture speech.",
+        "capture_hint": "Save output changes and transcripts locally for review. Transcription must be running to capture speech. Audio is kept only while OBS is recording when OBS timestamps are on.",
         "obs_url": "OBS WebSocket URL",
         "obs_password": "OBS password",
         "password_saved": "Saved securely",

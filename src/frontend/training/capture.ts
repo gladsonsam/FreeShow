@@ -4,7 +4,7 @@ import { Main } from "../../types/IPC/Main"
 import { requestMain, sendMain } from "../IPC/main"
 import { activeProject, outputs, showsCache } from "../stores"
 import { lyricSlides } from "../audio/lyrics/lyricSlides"
-export const trainingStatus = writable<TrainingStatus>({ enabled: false, obsEnabled: false, obsUrl: "ws://127.0.0.1:4455", file: "", obsConnected: false, passwordSet: false, error: "" })
+export const trainingStatus = writable<TrainingStatus>({ enabled: false, obsEnabled: false, obsUrl: "ws://127.0.0.1:4455", recordAudio: false, file: "", obsConnected: false, passwordSet: false, error: "" })
 let unsubscribe: Unsubscriber | null = null
 let actor = "unknown"
 let currentFile = ""

@@ -58,7 +58,8 @@
         "lint:frontend": "eslint -c config/linting/eslint.frontend.json --ext .js,.ts src/frontend --fix",
         "lint:svelte": "eslint -c config/linting/eslint.svelte.js --ext .svelte src/frontend --fix",
         "lint:styles": "npx stylelint 'src/frontend/**/*.{css,scss,svelte}' --config config/linting/.stylelintrc.json",
-        "test:lyrics:audio": "vite-node scripts/audioLyricsReplay.ts --"
+        "test:lyrics:audio": "vite-node scripts/audioLyricsReplay.ts --",
+        "test:service": "vite-node scripts/serviceReplay.ts --"
     },
     "devDependencies": {
         "@electron/notarize": "^2.5.0",

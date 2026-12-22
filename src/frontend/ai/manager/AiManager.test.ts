@@ -3,7 +3,7 @@ vi.mock("../../audio/playbackPriority", async () => {
     const { writable } = await import("svelte/store")
     return { videoPlaybackPriority: writable(false) }
 })
-const h = vi.hoisted(() => ({ getCache: vi.fn() }))
+const h = vi.hoisted(() => ({ getCache: vi.fn(), log: vi.fn() }))
 vi.mock("../../components/actions/apiHelper", () => ({ startScripture: vi.fn() }))
 vi.mock("../../components/helpers/output", () => ({ getFirstActiveOutput: vi.fn() }))
 vi.mock("../../components/helpers/array", () => ({ keysToID: (data: any) => Object.entries(data).map(([id, value]: any) => ({ ...value, id })) }))
@@ -12,13 +12,14 @@ vi.mock("../../utils/common", () => ({ newToast: vi.fn() }))
 vi.mock("../llm/llmManager", () => ({ getLLMManager: () => null }))
 vi.mock("../scripture/BibleVersionDetector", () => ({ detectBibleVersion: async () => null }))
 vi.mock("../scripture/BibleCacheManager", () => ({ BibleCacheManager: { getCache: h.getCache, preloadAllInBackground: vi.fn() } }))
+vi.mock("../../training/events", () => ({ logTrainingEvent: h.log }))
 vi.mock("../../stores", async () => {
     const { writable } = await import("svelte/store")
     return { ai: writable({}), aiSmartAction: writable(null), aiSuggestions: writable([]), outputs: writable({}), drawerTabsData: writable({ scripture: { activeSubTab: "bilingual" } }), scriptures: writable({ bilingual: { name: "NKJ + SMB", collection: { versions: ["english", "malayalam"] } }, english: { name: "NKJV" }, malayalam: { name: "SMB" } }) }
 })
 import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { AiManager } from "./AiManager"
-import { drawerTabsData } from "../../stores"
+import { ai, aiSuggestions, drawerTabsData } from "../../stores"
 import { get } from "svelte/store"
 describe("scripture suggestions with bilingual collections", () => {
     afterEach(() => {
@@ -56,5 +57,16 @@ describe("scripture suggestions with bilingual collections", () => {
         expect(h.getCache).not.toHaveBeenCalledWith("bilingual")
         expect(publish).toHaveBeenCalledWith(expect.objectContaining({ content: "Ecclesiastes 3:11", scriptureTranslation: "malayalam" }))
         expect(get(drawerTabsData).scripture.activeSubTab).toBe("bilingual")
+    })
+    it("only records suggestions in quiet mode", () => {
+        ;(ai as any).set({ enabled: true, quiet: true })
+        AiManager.newMatch({
+            type: "scripture",
+            content: "John 3:16",
+            confidence: 98
+        } as any)
+        expect(get(aiSuggestions)).toEqual([])
+        expect(h.log).toHaveBeenCalledWith("scripture_suggestion", expect.objectContaining({ content: "John 3:16", visible: false }))
+        ;(ai as any).set({})
     })
 })

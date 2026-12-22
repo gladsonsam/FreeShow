@@ -23,6 +23,11 @@
         })
     }
 
+    function updateMicrophone(id: string) {
+        const label = id ? microphones.find((microphone) => microphone.value === id)?.label || "" : ""
+        ai.update((a) => ({ ...a, stt: { ...a.stt, micDeviceId: id, micDeviceLabel: label } }))
+    }
+
     // STATUS
 
     let status: EngineStatus | null = null
@@ -75,7 +80,7 @@
     }}
 />
 
-<MaterialDropdown label="ai.microphone_input" options={microphones} value={options.micDeviceId || ""} on:change={(e) => updateValue("micDeviceId", e.detail)} />
+<MaterialDropdown label="ai.microphone_input" options={microphones} value={options.micDeviceId || ""} on:change={(e) => updateMicrophone(e.detail)} />
 {#if status?.error}<Tip type="warning" value={status.error} top={8} />{/if}
 
 <Tip type="info" value="settings.auto_lyrics_shared_engine" top={8} />

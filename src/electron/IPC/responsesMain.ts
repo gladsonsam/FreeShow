@@ -67,6 +67,7 @@ export const mainResponses: MainResponses = {
     [Main.TRAINING_STATUS]: () => TrainingCapture.status(),
     [Main.TRAINING_CONFIG]: (data) => TrainingCapture.configure(data),
     [Main.TRAINING_OUTPUT]: (data) => TrainingCapture.output(data),
+    [Main.TRAINING_EVENT]: (data) => TrainingCapture.event(data.type, data.data),
     [Main.TRAINING_OPEN_FOLDER]: () => {
         void TrainingCapture.openFolder()
     },

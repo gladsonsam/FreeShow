@@ -27,6 +27,7 @@ export enum Main {
     TRAINING_STATUS = "TRAINING_STATUS",
     TRAINING_CONFIG = "TRAINING_CONFIG",
     TRAINING_OUTPUT = "TRAINING_OUTPUT",
+    TRAINING_EVENT = "TRAINING_EVENT",
     TRAINING_OPEN_FOLDER = "TRAINING_OPEN_FOLDER",
     // DEV
     LOG = "LOG",
@@ -208,6 +209,7 @@ export enum Main {
 export interface MainSendPayloads {
     [Main.TRAINING_CONFIG]: Partial<import("../Training").TrainingConfig> & { obsPassword?: string }
     [Main.TRAINING_OUTPUT]: import("../Training").TrainingOutputEvent
+    [Main.TRAINING_EVENT]: { type: string; data: Record<string, unknown> }
     // DEV
     [Main.LOG]: any
     /////

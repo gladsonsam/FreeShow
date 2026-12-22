@@ -4,6 +4,7 @@ import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { MicCapture } from "../../audio/micCapture"
 import { requestMain, sendMain } from "../../IPC/main"
 import { ai, aiSttStatus } from "../../stores"
+import { logTrainingEvent } from "../../training/events"
 
 export const audioLevelStore = writable<number>(0.0)
 
@@ -74,7 +75,11 @@ export class SpeechToText {
         this.stopCapture()
 
         const savedDeviceId = get(ai).stt?.micDeviceId || ""
-        const deviceId = await MicCapture.resolveDeviceId(savedDeviceId)
+        const { id: deviceId, label } = await MicCapture.resolveDevice(savedDeviceId, get(ai).stt?.micDeviceLabel)
+        logTrainingEvent("microphone", {
+            label,
+            isSavedInput: !savedDeviceId || deviceId === savedDeviceId || label === get(ai).stt?.micDeviceLabel
+        })
 
         if (token !== this.sessionToken) return { ok: false, aborted: true }
 

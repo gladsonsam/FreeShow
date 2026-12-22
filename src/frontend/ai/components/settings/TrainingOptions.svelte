@@ -37,6 +37,7 @@
 <MaterialToggleSwitch label="settings.training_capture_enable" checked={$trainingStatus.enabled} on:change={(event) => configure({ enabled: event.detail })} />
 {#if $trainingStatus.enabled}
     <Tip type="info" value="ai.capture_hint" top={8} bottom={12} />
+    <MaterialToggleSwitch label="settings.training_capture_audio" checked={$trainingStatus.recordAudio} on:change={(event) => configure({ recordAudio: event.detail })} />
     <MaterialToggleSwitch label="settings.training_capture_obs" checked={$trainingStatus.obsEnabled} on:change={(event) => configure({ obsEnabled: event.detail })} />
     {#if $trainingStatus.obsEnabled}
         <MaterialTextInput label="ai.obs_url" bind:value={url} />

@@ -19,6 +19,9 @@ export class ObsCapture {
         private password: string,
         private record: (type: string, data: unknown) => void
     ) {}
+    get recording() {
+        return !!this.recordingId
+    }
     start() {
         if (this.stopped) return
         const socket = (this.socket = new WebSocket(this.url, { handshakeTimeout: 5000, maxPayload: 1024 * 1024 }))

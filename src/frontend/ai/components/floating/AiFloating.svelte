@@ -3,12 +3,13 @@
     import { detectionState, liveDetectionState } from "../../stt/detectionState"
     import { videoPlaybackPriority } from "../../../audio/playbackPriority"
     import { LiveListeningSession } from "../../stt/liveListeningSession"
-    import { songRecognition } from "../../../audio/lyrics/songRecognitionController"
+    import { songRecognition, songRecognitionController } from "../../../audio/lyrics/songRecognitionController"
     import SongSuggestions from "../../../components/main/popups/SongSuggestions.svelte"
     import { onDestroy } from "svelte"
     import { fade } from "svelte/transition"
     import Icon from "../../../components/helpers/Icon.svelte"
     import MaterialButton from "../../../components/inputs/MaterialButton.svelte"
+    import { openShow } from "../../../components/helpers/show"
     import Tabs from "../../../components/main/Tabs.svelte"
     import { activePage, activePopup, activeTriggerFunction, ai, aiSmartAction, aiSttStatus, autoLyrics, language, mediaDownloads, popupData, settingsTab, special, sttTempDisabled, sttTranscript } from "../../../stores"
     import { translateText } from "../../../utils/language"
@@ -149,7 +150,11 @@
         activePage.set("settings")
     }
 
-    $: suggestedSong = $special.autoLyrics?.recognizeSongs ? $songRecognition.candidates[0] : null
+    // Quiet mode keeps listening (this component owns the session) without anything on screen.
+    $: quiet = !!$ai.quiet
+    $: if (quiet && isOpen) isOpen = false
+
+    $: suggestedSong = $special.autoLyrics?.recognizeSongs && !quiet ? $songRecognition.candidates[0] : null
 
     // AUTO LYRICS BADGE (shares this circle instead of its own pill)
     $: lyricsEnabled = !!$special.autoLyrics?.enabled
@@ -170,6 +175,13 @@
           ? `${lyricsFollow.songName || ""}\n${translateText(`settings.auto_lyrics_follow_${lyricsFollow.state}`)}${lyricsFollow.state === "learning" ? ` · ${formatLyricsTime(lyricsFollow.passSeconds || 0)}` : lyricsFollow.state === "following" || lyricsFollow.state === "lost" ? ` · ${translateText("settings.auto_lyrics_slide")} ${lyricsFollow.slideIndex + 1}/${lyricsFollow.slideCount} · ${lyricsFollow.confidence}%` : ""}${lyricsFollow.held ? `\n${translateText("settings.auto_lyrics_holding")}` : ""}`
           : translateText("settings.auto_lyrics_waiting_song")
 
+    function openSuggestedSong() {
+        if (!suggestedSong) return
+        openShow(suggestedSong.id)
+        activePage.set("show")
+        songRecognitionController.opened(suggestedSong.id)
+    }
+
     function openLyricsPopup(e: MouseEvent) {
         e.stopPropagation()
         popupData.set({})
@@ -183,17 +195,19 @@
     <div class="backdrop" on:mousedown|self={toggleExpand} transition:fade={{ duration: 250 }}></div>
 {/if}
 
-{#if !isOpen && state !== "inactive"}
+{#if !isOpen && !quiet && state !== "inactive"}
     <SmartAction />
 {/if}
 
-<div class="speech-widget {isOpen ? 'is-open' : 'is-closed'}">
+<div class="speech-widget {isOpen ? 'is-open' : 'is-closed'}" class:quiet>
     {#if !isOpen && suggestedSong}
-        <button class="live-song-preview" on:click={openLyricsPopup} aria-live="polite">
-            <span>{translateText("settings.auto_lyrics_suggested_song")}</span>
-            <strong>{suggestedSong.title}</strong>
-            {#if suggestedSong.slide}<span>{translateText("settings.auto_lyrics_recognition_possible_slide")} {suggestedSong.slide.index + 1}{suggestedSong.slide.ambiguous ? " · ?" : ""}</span>{/if}
-        </button>
+        <div class="live-song-preview" aria-live="polite">
+            <button class="open" on:click={openSuggestedSong}>
+                <span>{translateText("settings.auto_lyrics_suggested_song")}</span>
+                <strong>{suggestedSong.title}</strong>
+            </button>
+            <MaterialButton icon="close" title="actions.close" style="padding: 8px;" on:click={() => songRecognitionController.dismiss(suggestedSong.id)} />
+        </div>
     {/if}
     {#if showLyricsBadge}
         <button class="lyrics-badge state-{lyricsFollow?.state || 'idle'}" class:error={lyricsError} title={lyricsTitle} on:click={openLyricsPopup} aria-label="Auto Lyrics">
@@ -271,9 +285,8 @@
         bottom: 88px;
         width: 300px;
         max-width: calc(100vw - 90px);
-        display: grid;
-        gap: 5px;
-        padding: 12px 16px;
+        display: flex;
+        align-items: center;
         text-align: left;
         white-space: normal;
         overflow-wrap: anywhere;
@@ -282,7 +295,22 @@
         border: 1px solid var(--secondary);
         border-radius: 12px;
         box-shadow: 0 6px 22px rgb(0 0 0 / 0.3);
+    }
+    .live-song-preview .open {
+        flex: 1;
+        min-width: 0;
+        display: grid;
+        gap: 5px;
+        padding: 12px 16px;
+        text-align: left;
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: none;
         cursor: pointer;
+    }
+    .speech-widget.quiet {
+        display: none;
     }
     .live-song-preview span {
         font-size: 0.8em;

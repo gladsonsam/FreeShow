@@ -36,6 +36,8 @@
 <MaterialToggleSwitch label={translateText("actions.enable_specific", null, ["settings.ai"])} checked={isEnabled} on:change={(e) => updateValue("enabled", e.detail)} />
 
 {#if isEnabled}
+    <MaterialToggleSwitch label="ai.quiet" checked={!!$ai.quiet} on:change={(e) => updateValue("quiet", e.detail)} />
+    <Tip type="info" value="ai.quiet_hint" top={8} />
     <div class="live-status"><DetectionStatus /></div>
     <STTOptions />
 

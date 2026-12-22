@@ -70,6 +70,7 @@ export class SpeechToText {
             console.error("Error stopping STT engine:", err)
         }
 
+        TrainingCapture.endAudio()
         TrainingCapture.event("transcription_session_end", { transcriptionSessionId: this.trainingSession, receivedSamples: this.trainingSamples })
         this.trainingSession = ""
         sendToMain(ToMain.AI_TRANSCRIPT, { text: "", interim: true })
@@ -78,6 +79,7 @@ export class SpeechToText {
 
     static pushAudio(buffer: Uint8Array) {
         if (this.transcriberEngine && buffer?.byteLength) {
+            TrainingCapture.audio(buffer)
             this.trainingSamples += Math.floor(buffer.byteLength / 2)
             const now = Date.now()
             if (now - this.trainingAnchorAt >= 5000) {

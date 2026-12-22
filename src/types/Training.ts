@@ -2,6 +2,7 @@ export interface TrainingConfig {
     enabled: boolean
     obsEnabled: boolean
     obsUrl: string
+    recordAudio: boolean
 }
 export interface TrainingStatus extends TrainingConfig {
     file: string

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 const h = vi.hoisted(() => ({ steps: [] as string[] }))
-vi.mock("../../training/TrainingCapture", () => ({ TrainingCapture: { event: vi.fn() } }))
+vi.mock("../../training/TrainingCapture", () => ({ TrainingCapture: { event: vi.fn(), audio: vi.fn(), endAudio: vi.fn() } }))
 vi.mock("../../IPC/main", () => ({ sendToMain: vi.fn() }))
 vi.mock("../setup/LocalModelManager", () => ({ LocalModelManager: { getStatus: async () => ({ ready: true }) } }))
 vi.mock("./models/NemotronTranscriber", () => ({

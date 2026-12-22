@@ -5,12 +5,13 @@ vi.mock("./songRecognition.worker?worker&inline", () => ({
         return new Worker("fixture")
     }
 }))
-vi.mock("../../IPC/main", () => ({ requestMain: vi.fn(async () => undefined) }))
+vi.mock("../../training/events", () => ({ logTrainingEvent: vi.fn() }))
 vi.mock("../../stores", async () => {
     const { writable } = await import("svelte/store")
-    return { activeProject: writable(null), projects: writable({}), showsCache: writable({}), ai: writable({ enabled: true }), aiSttStatus: writable({ state: "listening" }), sttTempDisabled: writable(false), categories: writable({}), shows: writable({}), textCache: writable({}) }
+    return { activeProject: writable(null), outputs: writable({}), projects: writable({}), showsCache: writable({}), ai: writable({ enabled: true }), aiSttStatus: writable({ state: "listening" }), sttTempDisabled: writable(false), categories: writable({}), shows: writable({}), textCache: writable({}) }
 })
-import { activeProject, projects, ai, aiSttStatus, categories, shows, showsCache, sttTempDisabled, textCache } from "../../stores"
+import { activeProject, outputs, projects, ai, aiSttStatus, categories, shows, showsCache, sttTempDisabled, textCache } from "../../stores"
+import { logTrainingEvent } from "../../training/events"
 import { songRecognition, songRecognitionController } from "./songRecognitionController"
 class FakeWorker {
     static latest: FakeWorker
@@ -34,13 +35,22 @@ class FakeWorker {
 function ready() {
     vi.advanceTimersByTime(150)
     const worker = FakeWorker.latest
-    const message = worker.messages.at(-1)
+    const message = sent(worker, "index").at(-1)
     worker.reply({ type: "ready", revision: message.revision, count: message.documents.length })
     return worker
 }
-function result(worker: FakeWorker, message = worker.messages.at(-1)) {
-    worker.reply({ type: "result", revision: message.revision, request: message.request, candidates: [{ id: "song", title: "Song", excerpt: "Words", score: 0.8 }] })
+const sent = (worker: FakeWorker, type: string) => worker.messages.filter((message) => message.type === type)
+function result(worker: FakeWorker, message = sent(worker, "query").at(-1)) {
+    worker.reply({ type: "result", revision: message.revision, request: message.request, advice: { reason: "suggested", suggestion: { id: "song", title: "Song", excerpt: "Words", score: 0.8 }, predicted: null, top: null } })
 }
+const project = (index: number) =>
+    outputs.set({
+        main: {
+            enabled: true,
+            active: true,
+            out: { slide: { id: "song", layout: "layout", index } }
+        }
+    } as any)
 describe("song recognition worker lifecycle", () => {
     beforeEach(() => {
         vi.useFakeTimers()
@@ -50,6 +60,7 @@ describe("song recognition worker lifecycle", () => {
         sttTempDisabled.set(false)
         activeProject.set(null)
         projects.set({})
+        outputs.set({})
         categories.set({ song: { name: "Songs", icon: "song" }, imported: { name: "Imported", icon: "song" } } as any)
         shows.set({ song: { name: "Song", category: "song" }, imported: { name: "Imported", category: "imported" }, sermon: { name: "Sermon", category: "converted" } } as any)
         showsCache.set({})
@@ -63,29 +74,29 @@ describe("song recognition worker lifecycle", () => {
     })
     it("indexes the full song library without an open project and excludes non-song presentations", () => {
         const worker = ready()
-        expect(worker.messages[0].documents.map((d: any) => d.id)).toEqual(["song", "imported"])
-        expect(worker.messages[0].preferredIds).toEqual([])
+        expect(sent(worker, "index")[0].documents.map((d: any) => d.id)).toEqual(["song", "imported"])
+        expect(sent(worker, "index")[0].preferredIds).toEqual([])
     })
     it("uses project songs as arrangement preferences while still indexing other library songs", () => {
         projects.set({ service: { shows: [{ id: "song" }] } } as any)
         activeProject.set("service")
         const worker = ready()
-        expect(worker.messages[0].documents.map((d: any) => d.id)).toEqual(["song", "imported"])
-        expect(worker.messages[0].preferredIds).toEqual(["song"])
+        expect(sent(worker, "index")[0].documents.map((d: any) => d.id)).toEqual(["song", "imported"])
+        expect(sent(worker, "index")[0].preferredIds).toEqual(["song"])
     })
-    it("keeps only the latest pending transcript and never publishes superseded work", () => {
+    it("keeps only the latest pending transcript and expires what it published", () => {
         const worker = ready()
         songRecognitionController.receive({ text: "He wont fail" })
-        const old = worker.messages.at(-1)
+        const old = sent(worker, "query").at(-1)
         songRecognitionController.receive({ text: "Other lyrics here" })
         songRecognitionController.receive({ text: "Fresh words now" })
         expect(worker.messages.filter((m) => m.type === "query")).toHaveLength(1)
         result(worker, old)
-        expect(get(songRecognition).candidates).toEqual([])
-        expect(worker.messages.at(-1).text).toContain("Fresh words now")
+        expect(sent(worker, "query")).toHaveLength(2)
+        expect(sent(worker, "query").at(-1).text).toBe("Fresh words now")
         result(worker)
         expect(get(songRecognition).candidates).toHaveLength(1)
-        vi.advanceTimersByTime(12000)
+        vi.advanceTimersByTime(25000)
         expect(get(songRecognition).candidates).toEqual([])
     })
     it("ignores interim text and clears late worker responses when transcription stops", () => {
@@ -93,7 +104,7 @@ describe("song recognition worker lifecycle", () => {
         songRecognitionController.receive({ text: "interim words here", interim: true })
         expect(worker.messages.filter((m) => m.type === "query")).toHaveLength(0)
         songRecognitionController.receive({ text: "final words here" })
-        const job = worker.messages.at(-1)
+        const job = sent(worker, "query").at(-1)
         ai.update((a) => ({ ...a, enabled: false }))
         result(worker, job)
         expect(get(songRecognition).candidates).toEqual([])
@@ -101,24 +112,56 @@ describe("song recognition worker lifecycle", () => {
     it("does not publish a result for a song deleted while matching", () => {
         const worker = ready()
         songRecognitionController.receive({ text: "some final words" })
-        const job = worker.messages.at(-1)
+        const job = sent(worker, "query").at(-1)
         shows.set({})
         result(worker, job)
         expect(get(songRecognition).candidates).toEqual([])
         vi.advanceTimersByTime(150)
-        expect(worker.messages.at(-1).type).toBe("index")
-        expect(worker.messages.at(-1).documents).toEqual([])
+        expect(sent(worker, "index").at(-1).documents).toEqual([])
     })
-    it("resolves live candidates to native layout slides using the same audio matcher", async () => {
+    it("tells the matcher which slide is on screen, only when it changes", () => {
         showsCache.set({ song: { settings: { activeLayout: "layout" }, slides: { chorus: { items: [{ type: "text", lines: [{ text: [{ value: "He wont fail" }] }] }] } }, layouts: { layout: { slides: [{ id: "chorus" }] } } } } as any)
         const worker = ready()
-        songRecognitionController.receive({ text: "He wont fail", endMs: 12000 })
-        const job = worker.messages.at(-1)
-        worker.reply({ type: "result", revision: job.revision, request: job.request, transcript: "He wont fail", candidates: [{ id: "song", title: "Song", score: 0.8, excerpt: "He wont fail" }] })
-        await Promise.resolve()
-        await Promise.resolve()
-        await Promise.resolve()
-        expect(get(songRecognition).candidates[0].slide).toMatchObject({ id: "chorus", layoutId: "layout", index: 0 })
+        project(0)
+        project(0)
+        const live = sent(worker, "live").filter((message) => message.live)
+        expect(live).toHaveLength(1)
+        expect(live[0].live).toMatchObject({ id: "song", index: 0, slides: [{ id: "chorus", text: "He wont fail" }] })
+        outputs.set({})
+        expect(sent(worker, "live").at(-1).live).toBeNull()
+    })
+    it("removes a suggestion once the operator puts that song up, and records the outcome", () => {
+        showsCache.set({ song: { settings: { activeLayout: "layout" }, slides: {}, layouts: { layout: { slides: [] } } } } as any)
+        const worker = ready()
+        songRecognitionController.receive({ text: "He wont fail" })
+        result(worker)
+        expect(get(songRecognition).candidates).toHaveLength(1)
+        project(0)
+        expect(get(songRecognition).candidates).toEqual([])
+        expect(logTrainingEvent).toHaveBeenLastCalledWith("song_suggestion_response", { showId: "song", response: "shown" })
+    })
+    it("drops a late result for the song that is already up", () => {
+        const worker = ready()
+        songRecognitionController.receive({ text: "He wont fail" })
+        project(0)
+        result(worker)
+        expect(get(songRecognition).candidates).toEqual([])
+    })
+    it("passes a dismissal on so the song is not offered again", () => {
+        const worker = ready()
+        songRecognitionController.receive({ text: "He wont fail" })
+        result(worker)
+        songRecognitionController.dismiss("song")
+        expect(get(songRecognition).candidates).toEqual([])
+        expect(sent(worker, "dismiss")).toEqual([{ type: "dismiss", id: "song" }])
+    })
+    it("measures decoding delay from the audio clock", () => {
+        const worker = ready()
+        songRecognitionController.receive({ text: "first words here", endMs: 12000 })
+        result(worker)
+        vi.advanceTimersByTime(15000)
+        songRecognitionController.receive({ text: "late words here", endMs: 24000 })
+        expect(sent(worker, "query").map((message) => message.latencyMs)).toEqual([5000, 8000])
     })
     it("keeps the index when only usage metadata changes and clears suggestions on capture failure", () => {
         const worker = ready()
@@ -127,7 +170,7 @@ describe("song recognition worker lifecycle", () => {
         expect(get(songRecognition).candidates).toHaveLength(1)
         shows.update((all) => ({ ...all, song: { ...all.song, timestamps: { created: 0, modified: 0, used: 20 } } }))
         vi.advanceTimersByTime(150)
-        expect(worker.messages.filter((m) => m.type === "index")).toHaveLength(1)
+        expect(sent(worker, "index")).toHaveLength(1)
         expect(get(songRecognition).candidates).toHaveLength(1)
         aiSttStatus.set({ state: "error" })
         expect(get(songRecognition).candidates).toEqual([])
@@ -135,7 +178,7 @@ describe("song recognition worker lifecycle", () => {
     it("terminates work when disabled and ignores results from an old worker", () => {
         const worker = ready()
         songRecognitionController.receive({ text: "some final words" })
-        const job = worker.messages.at(-1)
+        const job = sent(worker, "query").at(-1)
         songRecognitionController.configure(false)
         result(worker, job)
         expect(worker.terminated).toBe(true)
