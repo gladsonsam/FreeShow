@@ -7,7 +7,7 @@ const COMMON = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
 uniform vec2 R; uniform float T, S, Z; uniform vec3 C[4]; uniform int A;
-float solid = 0.; // silhouettes are not covered by glow
+float solid = 0.; // keeps glow away from silhouettes and black
 float fall(float a, float b, float x) { return 1. - smoothstep(a, b, x); }
 float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec2 h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(.1031, .103, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
@@ -178,6 +178,63 @@ vec3 look(vec2 p) {
         vec2 d = p - vec2(x / z, .1 - (.62 - w * .1) / z); c += mix(C[1], mix(C[2], C[3], smoothstep(.2, .9, w)), smoothstep(-.8, .4, w)) * exp(-dot(d, d) / (s * s)) * (.25 + 1.2 * smoothstep(-.6, 1., w));
     }
     return c;
+}`,
+    // the ones below are shapes on pure black
+    // follows the screen, so size is the width of the glow
+    edge: `
+vec3 look(vec2 p) {
+    p *= Z; solid = .8; vec2 b = vec2(R.x / R.y, 1) * .5 - .1, q = abs(p) - b; float d = abs(length(max(q, 0.)) + min(max(q.x, q.y), 0.) - .07), a = atan(p.y, p.x * .6); vec3 c = vec3(0);
+    q = p / (b + .07); q *= q; q *= q; float soft = exp(-max(1. - pow(dot(q, q), .125), 0.) * 8. / Z);
+    for (int i = 0; i < 6; i++) {
+        float k = float(i), way = i % 2 == 0 ? 1. : -1., m = pow(.5 + .5 * sin(a + way * T * (.16 + .03 * k) + k * 2.2 + S), 4.), mist = .6 + 1.1 * noise(p * 2.6 + vec2(T * .12 * way, k * 5. + S));
+        c += C[1 + i % 3] * m * (exp(-d * 130. / Z) * 2. + soft * soft * .5 * mist);
+    }
+    return c;
+}`,
+    halo: `
+vec3 look(vec2 p) {
+    solid = .75; float r = length(p), a = atan(p.y, p.x); vec2 d = p / max(r, .001); vec3 c = vec3(0);
+    for (int i = 0; i < 9; i++) {
+        float k = float(i), way = i % 2 == 0 ? 1. : -1., e = abs(r - .33 - .15 * streaks(d, .8 + .16 * k, way * T * .09 + k * 3.1)), lit = .5 + .5 * sin(a * way + T * .2 + k * 1.3 + S);
+        vec3 hue = mix(C[1], C[2], .5 + .5 * sin(a + T * .11 + k * .5)); c += mix(hue, C[3], lit * lit * .5) * (pow(.0016 / (e + .0016), 1.3) * (.1 + 1.5 * lit * lit) + exp(-e * 34.) * .05 * lit);
+    }
+    return c;
+}`,
+    // sheets of glass turning around the center
+    panels: `
+vec3 look(vec2 p) {
+    solid = .8; vec3 c = vec3(0);
+    for (int i = 0; i < 9; i++) {
+        float k = float(i), t = T * .07 + k * .698 + S, z = cos(t), x = p.x + p.y * .3 - .78 * sin(t), w = .36 * z, u = clamp(x / (abs(w) + .001) * sign(w) + .5, 0., 1.);
+        float in_ = smoothstep(0., .004, .5 * abs(w) - abs(x)), tall = fall(.3 + .1 * z, .52 + .1 * z, abs(p.y));
+        c += mix(C[1 + i % 3], C[1 + (i + 1) % 3], u) * in_ * tall * (.04 + .6 * u * u * u + exp(-(1. - u) * abs(w) * 200.) * .5) * (.55 + .45 * z);
+    }
+    return c;
+}`,
+    // drops that melt together, only lit along their rim
+    drops: `
+vec3 look(vec2 p) {
+    float f = 0., sum = 0.; vec2 slope = vec2(0); vec3 hue = vec3(0);
+    for (int i = 0; i < 10; i++) {
+        float k = float(i), s = h1(vec2(k, S)); vec2 d = p - vec2(.8 * sin(T * (.07 + .05 * s) + k * 2.4 + S), .4 * cos(T * (.06 + .06 * s) + k * 1.7)); float size = .004 + .014 * s, m = size / (dot(d, d) + .0004);
+        f += m; sum += m * m; slope += m * m * d / sqrt(size); hue += C[1 + i % 3] * m * m;
+    }
+    solid = .7; hue /= max(max(hue.r, max(hue.g, hue.b)), .001); float in_ = smoothstep(1., 1.03, f), side = clamp(.42 + .55 * dot(slope / sum, vec2(-.5, .866)), 0., 1.), rim = 1. / max(f, 1.);
+    return hue * in_ * (side * side * .8 + pow(rim, 9.) * (.15 + side));
+}`,
+    threads: `
+vec3 look(vec2 p) {
+    solid = .75; vec2 q = M * p * vec2(1, 1.25) + S; q = vec2(q.x * .55, q.y * 1.9) + .55 * vec2(0, noise(q * 1.1 + T * .05)); vec3 c = vec3(0); float open = smoothstep(-.05, .45, noise(p * 1.2 + vec2(T * .05, S * 2.)) + .12);
+    for (int i = 0; i < 5; i++) {
+        float k = float(i), n = abs(noise(q * (1. + .12 * k) + vec2(T * .05 + k * .16, k * .11 - T * .03)));
+        c += mix(C[1 + i % 2], C[3], open * .5) * (pow(.0028 / (n + .0028), 1.25) * 1.3 + exp(-n * 24.) * .03) * (.05 + open);
+    }
+    return c;
+}`,
+    dots: `
+vec3 look(vec2 p) {
+    solid = .7; vec2 g = p * 27., at = (floor(g) + .5) / 27.; float n = noise(at * 1.5 + vec2(T * .09, S)) + .55 * noise(at * 2.6 - vec2(T * .07, S)) + .1, size = .04 + .4 * smoothstep(-.05, .6, n), hue = .5 + 1.3 * noise(at * .9 + vec2(S, T * .06));
+    return mix(mix(C[1], C[2], smoothstep(.2, .6, hue)), C[3], smoothstep(.6, 1.05, hue)) * fall(size - .05, size + .02, length(fract(g) - .5)) * (.05 + 1.1 * smoothstep(-.05, .55, n));
 }`
 }
 
@@ -218,7 +275,7 @@ void main() {
     vec2 z = v / vec2(.45, .25); z *= z; float cap = mix(.175, .36, smoothstep(1., 1.95, pow(dot(z, z), .25))); const vec3 Y = vec3(.2126, .7152, .0722); float l = dot(c, Y);
     vec3 held = mix(c / max(l, 1e-4), C[2] / max(dot(C[2], Y), 1e-3), .6 * smoothstep(.04, .9, l)) * cap * (1. - exp(-2.2 * pow(l, .8))) * 1.12;
     held = mix(vec3(dot(held, Y)), held, 1.08); c = clamp(mix(c, held, safe), 0., 1.);
-    c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1. / 2.4)) - .055, step(.0031308, c)); o = vec4(c + (h1(gl_FragCoord.xy + fract(T) * 91.) - .5) * .007, 1); // grain hides banding
+    c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1. / 2.4)) - .055, step(.0031308, c)); o = vec4(c + (h1(gl_FragCoord.xy + fract(T) * 91.) - .5) * .007 * min(1., 40. * dot(c, vec3(1))), 1); // grain hides banding, but black stays black
 }`
 
 const VERTEX = `#version 300 es
@@ -238,7 +295,14 @@ export const motionPalettes: Record<string, string[]> = {
     dawn: ["#0d0a24", "#5a2a6e", "#f07a5a", "#ffe0a6"],
     harbor: ["#03101f", "#0f4a7a", "#3fa0d8", "#ffd08a"],
     advent: ["#10061f", "#4a1f7a", "#a85bd0", "#ffdf9a"],
-    spring: ["#041016", "#0e4f6b", "#38c9a0", "#eaffc4"]
+    spring: ["#041016", "#0e4f6b", "#38c9a0", "#eaffc4"],
+    // pure black
+    white: ["#000000", "#4a4e57", "#a9aeb9", "#ffffff"],
+    prism: ["#000000", "#1f7bff", "#b13cf2", "#ff6a4d"],
+    sunset: ["#000000", "#7a34ff", "#ff4f7d", "#ffc06a"],
+    ice: ["#000000", "#1c4dff", "#1fc2ff", "#e2faff"],
+    lagoon: ["#000000", "#0a7cff", "#0fd3a6", "#eeffb0"],
+    flame: ["#000000", "#d8246c", "#ff6d22", "#ffd76e"]
 }
 
 export function createMotionItem(look = "glory", palette = "gold", air = "none", values: Partial<MotionItem> = {}): MotionItem {

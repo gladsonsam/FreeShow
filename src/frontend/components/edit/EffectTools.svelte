@@ -109,7 +109,9 @@
 
                                     <svelte:fragment slot="menu">
                                         {#if item.type === "motion"}
-                                            <MotionTools {effectId} {index} {item} />
+                                            {#key effectId}
+                                                <MotionTools {effectId} {index} {item} />
+                                            {/key}
                                         {:else if editContent}
                                             <EditValues sections={editContent} {item} on:change={(e) => valueChanged(e.detail, index)} />
                                         {/if}

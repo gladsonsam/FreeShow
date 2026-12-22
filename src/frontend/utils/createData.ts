@@ -216,7 +216,14 @@ function getDefaultEffects() {
         ["Old rugged cross", "cross", "dawn", "dust"],
         ["Stained glass", "glass", "advent"],
         ["Soft wash", "wash", "rose"],
-        ["Sea of light", "sea", "harbor"]
+        ["Sea of light", "sea", "harbor"],
+        // pure black
+        ["Edge glow", "edge", "prism"],
+        ["Halo", "halo", "sunset"],
+        ["Glass panels", "panels", "prism"],
+        ["Drops", "drops", "sunset"],
+        ["Threads of light", "threads", "ice"],
+        ["Dot wave", "dots", "lagoon"]
     ]
     motion.forEach(([name, look, ...options]) => {
         a["motion_" + look] = { name, isDefault: true, placeUnderSlide: true, color: null, style: "", background: "", items: [createMotionItem(look, ...options)] }
