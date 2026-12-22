@@ -18,7 +18,7 @@ export interface Effect {
 }
 
 // | "rain_screen"
-export type EffectType = "circle" | "rectangle" | "triangle" | "wave" | "bubbles" | "stars" | "galaxy" | "rain" | "snow" | "sun" | "lens_flare" | "spotlight" | "aurora" | "bloom" | "fog" | "city" | "rays" | "fireworks" | "confetti" | "candle" | "cycle" | "grass" | "mountains" | "lightning" | "rainbow" | "mesh_gradient" | "asset"
+export type EffectType = "circle" | "rectangle" | "triangle" | "wave" | "bubbles" | "stars" | "galaxy" | "rain" | "snow" | "sun" | "lens_flare" | "spotlight" | "aurora" | "bloom" | "fog" | "city" | "rays" | "fireworks" | "confetti" | "candle" | "cycle" | "grass" | "mountains" | "lightning" | "rainbow" | "mesh_gradient" | "motion" | "asset"
 export interface EffectItem<T extends EffectType = EffectType> {
     type: T
     hidden?: boolean
@@ -179,6 +179,18 @@ export interface MeshGradientItem extends EffectItem<"mesh_gradient"> {
     density?: number
     /** Film-grain overlay, 0 disables it. */
     grain?: number
+}
+
+export interface MotionItem extends EffectItem<"motion"> {
+    look: string
+    colors: string[] // shadow, mid, main, highlight
+    air: string // floating particles
+    speed: number
+    size: number
+    glow: number // 0-1
+    brightness: number // 0-1
+    readable: boolean // limit brightness behind text
+    seed: number // composition
 }
 
 export interface BloomItem extends EffectItem<"bloom"> {

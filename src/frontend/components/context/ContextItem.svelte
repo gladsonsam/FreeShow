@@ -346,7 +346,7 @@
         display_duration: () => {
             const subTab = $drawerTabsData.overlays?.activeSubTab
             let id = $selected.data[0]
-            if (subTab === "effects") {
+            if (subTab === "effects" || subTab === "backgrounds") {
                 if ($effects[id]?.displayDuration) enabled = true
             } else {
                 if ($overlays[id]?.locked) disabled = true

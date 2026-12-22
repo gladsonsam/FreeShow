@@ -3,7 +3,7 @@
     import MaterialNumberInput from "../../inputs/MaterialNumberInput.svelte"
 
     const subTab = $drawerTabsData.overlays?.activeSubTab
-    const isEffect = subTab === "effects"
+    const isEffect = subTab === "effects" || subTab === "backgrounds"
 
     let ids = $selected.data
     let currentValue = (isEffect ? $effects : $overlays)[ids[0]]?.displayDuration || 0

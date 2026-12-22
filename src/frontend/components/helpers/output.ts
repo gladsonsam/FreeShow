@@ -558,11 +558,11 @@ function outputScene(sceneId: string, targetOutputIds: string[] = []) {
 
 /// EFFECTS
 
-const FULLSCREEN_EFFECT_TYPES = ["mesh_gradient", "rays"]
+const FULLSCREEN_EFFECT_TYPES = ["mesh_gradient", "motion", "rays"]
 
 function getEffectFullscreenTypes(effectId: string): string[] {
     const effect = get(effects)[effectId]
-    return effect?.items?.filter((item) => !item.hidden && FULLSCREEN_EFFECT_TYPES.includes(item.type)).map((item) => item.type) || []
+    return effect?.items?.filter((item) => !item.hidden && FULLSCREEN_EFFECT_TYPES.includes(item.type)).map((item) => (item.type === "motion" ? "mesh_gradient" : item.type)) || []
 }
 
 // some effects take up the whole screen and would block each other, so clear out any other effects of same type to only keep one "fullscreen effect" active at once

@@ -1,3 +1,5 @@
+import { createMotionItem } from "./motionBackground"
+
 export const effectItems = {
     stars: { default: { count: 800, size: 1, speed: 2 } },
     galaxy: { default: { count: 1500, size: 1.5, swirlStrength: 0.5, rotationSpeed: 10, armCount: 5 } },
@@ -29,6 +31,7 @@ export const effectItems = {
             colors: ["#101020", "#111124", "#141530", "#181a3a", "#1e2044", "#24264e", "#2b2c58", "#3a3663", "#4d4270", "#65517d", "#7d5f83", "#9b7288", "#b98a8b", "#d2a48f", "#e4bd9b", "#f0d3ae"]
         }
     },
+    motion: { default: createMotionItem() },
     fog: { default: { count: 40, size: 120, speed: 2, opacity: 0.05, blur: 45, spread: 200 } },
 
     city: { default: { count: 40, height: 200, width: 40, color: "#222222", windowColor: "#ffff99", night: true, flickerSpeed: 1 } },

@@ -1,7 +1,8 @@
-import type { AssetItem, AuroraItem, BloomItem, BubbleItem, CandleItem, CircleItem, CityItem, ConfettiItem, CycleItem, EffectDefinition, EffectFunction, EffectInit, EffectItem, EffectType, FireworkItem, FogItem, GalaxyItem, GrassItem, LensFlareItem, LightningItem, MeshGradientItem, RainbowItem, RainItem, RayItem, RectangleItem, ShapeItem, Side, SnowItem, SpotlightItem, StarItem, SunItem, TriangleItem, WaveItem } from "../../../../types/Effects"
+import type { AssetItem, AuroraItem, BloomItem, BubbleItem, CandleItem, CircleItem, CityItem, ConfettiItem, CycleItem, EffectDefinition, EffectFunction, EffectInit, EffectItem, EffectType, FireworkItem, FogItem, GalaxyItem, GrassItem, LensFlareItem, LightningItem, MeshGradientItem, MotionItem, RainbowItem, RainItem, RayItem, RectangleItem, ShapeItem, Side, SnowItem, SpotlightItem, StarItem, SunItem, TriangleItem, WaveItem } from "../../../../types/Effects"
+import { drawMotionBackground } from "./motionBackground"
 import { createNoise2D } from "./simplex-noise"
 
-const effectTypes: readonly EffectType[] = ["circle", "rectangle", "triangle", "wave", "bubbles", "stars", "galaxy", "rain", "snow", "sun", "lens_flare", "spotlight", "aurora", "bloom", "fog", "city", "rays", "fireworks", "confetti", "candle", "cycle", "grass", "lightning", "rainbow", "mesh_gradient", "asset"] as const
+const effectTypes: readonly EffectType[] = ["circle", "rectangle", "triangle", "wave", "bubbles", "stars", "galaxy", "rain", "snow", "sun", "lens_flare", "spotlight", "aurora", "bloom", "fog", "city", "rays", "fireworks", "confetti", "candle", "cycle", "grass", "lightning", "rainbow", "mesh_gradient", "motion", "asset"] as const
 // type EffectType = (typeof effectTypes)[number]
 
 export class EffectRender {
@@ -56,6 +57,11 @@ export class EffectRender {
             // Clamp deltaTime to 100ms to prevent physics explosion after tab switch
             const rawDelta = this.lastTime ? time - this.lastTime : 16
             const deltaTime = Math.min(rawDelta, 100)
+            // slow motion looks the same at 30 fps
+            if (this.lastTime && rawDelta < 30 && this.items.length && this.items.every((a) => a.type === "motion")) {
+                this.animFrameId = requestAnimationFrame(loop)
+                return
+            }
             this.lastTime = time
 
             this.frame(deltaTime / 16)
@@ -1533,6 +1539,15 @@ export class EffectRender {
     }
 
     /// AURORA ///
+
+    // MOTION BACKGROUND
+    drawMotion(item: MotionItem, deltaTime: number) {
+        const data = this.effectData.get(item) || { time: 20 }
+        data.time += item.speed * 0.016 * deltaTime
+        this.effectData.set(item, data)
+
+        drawMotionBackground(this.ctx, item, data.time)
+    }
 
     // MESH GRADIENT
     initMeshGradient(item: MeshGradientItem) {

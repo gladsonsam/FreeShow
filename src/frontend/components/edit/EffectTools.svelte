@@ -12,6 +12,7 @@
     import MaterialColorInput from "../inputs/MaterialColorInput.svelte"
     import MaterialNumberInput from "../inputs/MaterialNumberInput.svelte"
     import Tabs from "../main/Tabs.svelte"
+    import MotionTools from "./MotionTools.svelte"
     import EditValues from "./tools/EditValues.svelte"
     import { effectSections } from "./values/effects"
 
@@ -70,6 +71,7 @@
         if (effectId === prevId && currentItems.length > prevLength) {
             openedMenus[currentItems.length - 1] = true
         }
+        if (effectId !== prevId) openedMenus = currentItems[0]?.type === "motion" ? { 0: true } : {}
         prevId = effectId
         prevLength = currentItems.length
     }
@@ -94,7 +96,7 @@
 
                         <DragItemWrapper index={displayIndex} controller={dragReorder} {isPlaceholder} handleOnly>
                             <div class="item-row context #effect_item" id={index.toString()} data-index={index} on:mouseenter={() => hoveredEffectItem.set(item.hidden ? null : index)} on:mouseleave={() => hoveredEffectItem.set(null)} role="none">
-                                <InputRow arrow={!!editContent} bind:open={openedMenus[index]}>
+                                <InputRow arrow={!!editContent || item.type === "motion"} bind:open={openedMenus[index]}>
                                     <div class="title" style={item.hidden ? "opacity: 0.5;" : ""}>
                                         {#if displayList.length > 1}
                                             <span class="drag_handle" style="display: flex;align-items: center;cursor: grab;opacity: 0.6;padding-right: 8px;">
@@ -106,7 +108,9 @@
                                     </div>
 
                                     <svelte:fragment slot="menu">
-                                        {#if editContent}
+                                        {#if item.type === "motion"}
+                                            <MotionTools {effectId} {index} {item} />
+                                        {:else if editContent}
                                             <EditValues sections={editContent} {item} on:change={(e) => valueChanged(e.detail, index)} />
                                         {/if}
                                     </svelte:fragment>

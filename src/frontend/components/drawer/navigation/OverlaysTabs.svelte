@@ -2,6 +2,7 @@
     import { drawerTabsData, effects, labelsDisabled, overlayCategories, overlays } from "../../../stores"
     import { getAccess } from "../../../utils/profile"
     import { keysToID, sortObject } from "../../helpers/array"
+    import { isBackground } from "../../output/effects/motionBackground"
     import { history } from "../../helpers/history"
     import Icon from "../../helpers/Icon.svelte"
     import T from "../../helpers/T.svelte"
@@ -21,7 +22,8 @@
     $: unarchivedOverlays = allVisibleOverlays.filter((a) => a.category === null || !$overlayCategories[a.category]?.isArchive)
     $: uncategorizedOverlaysLength = unarchivedOverlays.filter((a) => a.category === null || !$overlayCategories[a.category]).length
 
-    $: effectsLength = Object.keys($effects).length
+    $: backgroundsLength = Object.values($effects).filter(isBackground).length
+    $: effectsLength = Object.keys($effects).length - backgroundsLength
 
     let sections: any[] = []
     $: sections = [
@@ -29,7 +31,10 @@
             { id: "all", label: "category.all", icon: "all", count: unarchivedOverlays.length },
             { id: "unlabeled", label: "category.unlabeled", icon: "noIcon", count: uncategorizedOverlaysLength, hidden: !uncategorizedOverlaysLength && activeSubTab !== "unlabeled" }
         ],
-        [{ id: "effects", label: "tabs.effects", icon: "effects", count: effectsLength }],
+        [
+            { id: "backgrounds", label: "tabs.backgrounds", icon: "image", count: backgroundsLength },
+            { id: "effects", label: "tabs.effects", icon: "effects", count: effectsLength }
+        ],
         [{ id: "TITLE", label: "guide_title.categories" }, ...convertToButton(unarchivedCategoriesList), ...(archivedCategoriesList.length ? [{ id: "SEPARATOR", label: "actions.archive_title" }, ...convertToButton(archivedCategoriesList)] : [])]
     ]
 

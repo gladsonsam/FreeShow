@@ -2,6 +2,7 @@ import { get } from "svelte/store"
 import type { Effect } from "../../types/Effects"
 import type { MainFilePaths } from "../../types/Main"
 import type { Overlay, Template } from "../../types/Show"
+import { createMotionItem } from "../components/output/effects/motionBackground"
 import { DEFAULT_ITEM_STYLE } from "../components/edit/scripts/itemHelpers"
 import { setShow } from "../components/helpers/setShow"
 import { activePopup, audioFolders, deletedDefaults, effects, folders, language, mediaFolders, outputs, overlays, projects, scriptures, serverData, shows, templates, variables } from "../stores"
@@ -195,6 +196,31 @@ function getDefaultEffects() {
             { type: "snow", color: "rgb(255 255 255 / 0.1)", count: 50, drift: 1, size: 20, speed: -0.3 }
         ] as any[]
     }
+
+    // MOTION BACKGROUNDS
+    const motion: [string, ...Parameters<typeof createMotionItem>][] = [
+        ["Glory", "glory", "gold", "dust"],
+        ["Royal silk", "silk", "royal"],
+        ["Northern lights", "aurora", "spring"],
+        ["Harbor ribbons", "ribbons", "harbor"],
+        ["Deep ink", "ink", "ocean"],
+        ["Radiance", "radiance", "ember", "dust"],
+        ["Eclipse", "eclipse", "gold"],
+        ["Heavens", "night", "advent"],
+        ["First light", "horizon", "dawn"],
+        ["Misty hills", "hills", "dawn"],
+        ["Deep calls", "water", "midnight", "dust"],
+        ["Refiner's fire", "fire", "ember", "embers"],
+        ["Stage beams", "beams", "midnight", "dust"],
+        ["Candlelight", "lights", "gold"],
+        ["Old rugged cross", "cross", "dawn", "dust"],
+        ["Stained glass", "glass", "advent"],
+        ["Soft wash", "wash", "rose"],
+        ["Sea of light", "sea", "harbor"]
+    ]
+    motion.forEach(([name, look, ...options]) => {
+        a["motion_" + look] = { name, isDefault: true, placeUnderSlide: true, color: null, style: "", background: "", items: [createMotionItem(look, ...options)] }
+    })
 
     // MESH GRADIENT PRESETS
     // motion backgrounds (placeUnderSlide to behave like backgrounds)

@@ -1,16 +1,19 @@
 <script lang="ts">
     import { onDestroy } from "svelte"
+    import { uid } from "uid"
     import type { Overlay } from "../../../../types/Show"
     import { addProjectItem } from "../../../converters/project"
     import { activeEdit, activePage, activeShow, labelsDisabled, mediaOptions, outLocked, outputs, overlayCategories, overlays, styles, timelineRecordingAction } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import { getAccess } from "../../../utils/profile"
+    import { EMPTY_EFFECT } from "../../../values/empty"
     import { runAction } from "../../actions/actions"
     import { clone, keysToID, sortByName } from "../../helpers/array"
     import { history } from "../../helpers/history"
     import Icon from "../../helpers/Icon.svelte"
     import { findMatchingOut, getResolution, setOutput } from "../../helpers/output"
     import T from "../../helpers/T.svelte"
+    import { createMotionItem } from "../../output/effects/motionBackground"
     import FloatingInputs from "../../input/FloatingInputs.svelte"
     import MaterialButton from "../../inputs/MaterialButton.svelte"
     import Textbox from "../../slide/Textbox.svelte"
@@ -131,13 +134,25 @@
             addProjectItem(data)
         }
     }
+
+    function newBackground() {
+        const id = uid()
+        const data = { ...EMPTY_EFFECT, name: translateText("new.background"), placeUnderSlide: true, items: [createMotionItem()] }
+        history({ id: "UPDATE", newData: { data }, oldData: { id }, location: { page: "drawer", id: "effect" } })
+
+        // open right away
+        activePage.set("edit")
+        setTimeout(() => activeEdit.set({ type: "effect", id, items: [] }))
+    }
 </script>
 
 <svelte:window on:keydown={keydown} />
 
 <div style="position: relative;height: 100%;overflow-y: auto;" class="context #drawer_overlays" on:wheel={wheel}>
-    {#if active === "effects"}
-        <Effects {searchValue} />
+    {#if active === "effects" || active === "backgrounds"}
+        {#key active}
+            <Effects {searchValue} backgrounds={active === "backgrounds"} />
+        {/key}
     {:else}
         <DropArea id="overlays">
             {#if fullFilteredOverlays.length}
@@ -202,7 +217,13 @@
     </FloatingInputs>
 {/if}
 
-{#if active === "effects"}
+{#if active === "backgrounds"}
+    <FloatingInputs onlyOne>
+        <MaterialButton disabled={readOnly} icon="add" title="new.background" on:click={newBackground}>
+            {#if !$labelsDisabled}<T id="new.background" />{/if}
+        </MaterialButton>
+    </FloatingInputs>
+{:else if active === "effects"}
     <FloatingInputs onlyOne>
         <MaterialButton disabled={readOnly} icon="add" title="new.effect" on:click={() => history({ id: "UPDATE", location: { page: "drawer", id: "effect" } })}>
             {#if !$labelsDisabled}<T id="new.effect" />{/if}

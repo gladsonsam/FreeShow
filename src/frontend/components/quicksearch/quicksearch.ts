@@ -609,6 +609,7 @@ const drawerSubmenus = [
     // audio
     { id: "audio_inputs", name: "emitters.inputs", icon: "input", aliases: ["live.microphones", "live.audio_streams"] },
     // overlays
+    { id: "backgrounds", name: "tabs.backgrounds", icon: "image" },
     { id: "effects", name: "tabs.effects", icon: "effect" },
     // calendar
     { id: "action", name: "calendar.schedule_action", icon: "actions" },

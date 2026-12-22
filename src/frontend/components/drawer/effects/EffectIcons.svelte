@@ -6,6 +6,7 @@
 
     export let columns: number
     export let effectId = ""
+    export let hideUnder = false
 
     $: effect = $effects[effectId] || {}
 
@@ -29,7 +30,7 @@
 </script>
 
 <div class="icons" style="zoom: {zoom};">
-    {#each actionsList as action}
+    {#each actionsList.filter((a) => !hideUnder || a.id !== "placeUnderSlide") as action}
         {#if action.id === "bindings" ? effect.bindings?.length : effect[action.id]}
             <div>
                 <div class="button white">

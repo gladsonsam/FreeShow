@@ -549,7 +549,7 @@ const clickActions = {
         if (activeTab === "templates") setExampleTemplates()
         else if (activeTab === "overlays") {
             const subTab = get(drawerTabsData).overlays?.activeSubTab
-            if (subTab === "effects") setExampleEffects()
+            if (subTab === "effects" || subTab === "backgrounds") setExampleEffects()
             else setExampleOverlays()
         }
     },

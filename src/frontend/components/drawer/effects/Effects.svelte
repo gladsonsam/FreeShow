@@ -6,6 +6,7 @@
     import { clone, keysToID, sortByName } from "../../helpers/array"
     import { findMatchingOut, getResolution, setOutput } from "../../helpers/output"
     import Effect from "../../output/effects/Effect.svelte"
+    import { isBackground, isMotion } from "../../output/effects/motionBackground"
     import Zoomed from "../../slide/Zoomed.svelte"
     import Center from "../../system/Center.svelte"
     import SelectElem from "../../system/SelectElem.svelte"
@@ -13,10 +14,11 @@
     import EffectIcons from "./EffectIcons.svelte"
 
     export let searchValue = ""
+    export let backgrounds = false
 
     $: resolution = getResolution(null, { $outputs, $styles })
     let filteredEffects: any[] = []
-    $: filteredEffects = sortByName(keysToID($effects))
+    $: filteredEffects = sortByName(keysToID($effects).filter((a) => isBackground(a) === backgrounds)).sort((a, b) => Number(isMotion(b)) - Number(isMotion(a)))
 
     // search
     $: if (filteredEffects || searchValue !== undefined) filterSearch()
@@ -81,7 +83,7 @@
                     on:mouseleave={() => (hover = null)}
                 >
                     <!-- icons -->
-                    <EffectIcons columns={$mediaOptions.columns} effectId={effect.id} />
+                    <EffectIcons columns={$mediaOptions.columns} effectId={effect.id} hideUnder={backgrounds} />
 
                     <SelectElem id="effect" data={effect.id} fill draggable>
                         <Zoomed {resolution} background={effect.items?.length ? "var(--primary);" : effect.color || "var(--primary);"} checkered={!!effect.items?.length}>
