@@ -58,7 +58,7 @@ export class EffectRender {
             const rawDelta = this.lastTime ? time - this.lastTime : 16
             const deltaTime = Math.min(rawDelta, 100)
             // slow motion looks the same at 30 fps
-            if (this.lastTime && rawDelta < 30 && this.items.length && this.items.every((a) => a.type === "motion")) {
+            if (this.lastTime && rawDelta < 30 && this.items.every((a) => a.type === "motion")) {
                 this.animFrameId = requestAnimationFrame(loop)
                 return
             }
@@ -1542,11 +1542,9 @@ export class EffectRender {
 
     // MOTION BACKGROUND
     drawMotion(item: MotionItem, deltaTime: number) {
-        const data = this.effectData.get(item) || { time: 20 }
-        data.time += item.speed * 0.016 * deltaTime
-        this.effectData.set(item, data)
-
-        drawMotionBackground(this.ctx, item, data.time)
+        const time = (this.effectData.get(item) ?? 20) + item.speed * 0.016 * deltaTime
+        this.effectData.set(item, time)
+        drawMotionBackground(this.ctx, item, time)
     }
 
     // MESH GRADIENT

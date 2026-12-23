@@ -198,7 +198,7 @@ function getDefaultEffects() {
     }
 
     // MOTION BACKGROUNDS
-    const motion: [string, ...Parameters<typeof createMotionItem>][] = [
+    const motion = [
         ["Glory", "glory", "gold", "dust"],
         ["Royal silk", "silk", "royal"],
         ["Northern lights", "aurora", "spring"],
@@ -217,7 +217,6 @@ function getDefaultEffects() {
         ["Stained glass", "glass", "advent"],
         ["Soft wash", "wash", "rose"],
         ["Sea of light", "sea", "harbor"],
-        // pure black
         ["Edge glow", "edge", "prism"],
         ["Halo", "halo", "sunset"],
         ["Glass panels", "panels", "prism"],
@@ -225,8 +224,8 @@ function getDefaultEffects() {
         ["Threads of light", "threads", "ice"],
         ["Dot wave", "dots", "lagoon"]
     ]
-    motion.forEach(([name, look, ...options]) => {
-        a["motion_" + look] = { name, isDefault: true, placeUnderSlide: true, color: null, style: "", background: "", items: [createMotionItem(look, ...options)] }
+    motion.forEach(([name, look, palette, air]) => {
+        a["motion_" + look] = { name, isDefault: true, placeUnderSlide: true, color: null, style: "", background: "", items: [createMotionItem(look, palette, air)] }
     })
 
     // MESH GRADIENT PRESETS

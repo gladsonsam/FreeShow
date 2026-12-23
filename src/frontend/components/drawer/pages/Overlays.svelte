@@ -149,10 +149,10 @@
 <svelte:window on:keydown={keydown} />
 
 <div style="position: relative;height: 100%;overflow-y: auto;" class="context #drawer_overlays" on:wheel={wheel}>
-    {#if active === "effects" || active === "backgrounds"}
-        {#key active}
-            <Effects {searchValue} backgrounds={active === "backgrounds"} />
-        {/key}
+    {#if active === "backgrounds"}
+        <Effects {searchValue} backgrounds />
+    {:else if active === "effects"}
+        <Effects {searchValue} />
     {:else}
         <DropArea id="overlays">
             {#if fullFilteredOverlays.length}

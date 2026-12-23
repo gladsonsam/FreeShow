@@ -22,7 +22,7 @@
     $: unarchivedOverlays = allVisibleOverlays.filter((a) => a.category === null || !$overlayCategories[a.category]?.isArchive)
     $: uncategorizedOverlaysLength = unarchivedOverlays.filter((a) => a.category === null || !$overlayCategories[a.category]).length
 
-    $: backgroundsLength = Object.values($effects).filter(isBackground).length
+    $: backgroundsLength = keysToID($effects).filter(isBackground).length
     $: effectsLength = Object.keys($effects).length - backgroundsLength
 
     let sections: any[] = []

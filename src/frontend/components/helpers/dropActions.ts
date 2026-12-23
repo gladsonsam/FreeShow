@@ -1032,13 +1032,13 @@ const slideDrop = {
         history.id = "SHOW_LAYOUT"
 
         // dropping on the right half of a slide gives the next index
-        const effectIndex = drop.index! - (drop.trigger?.includes("end") ? 1 : 0)
-        const ref = getLayoutRef()[drag.id === "effect" ? effectIndex : drop.index!]
+        const index = drop.index! - (drag.id === "effect" && drop.trigger?.includes("end") ? 1 : 0)
+        const ref = getLayoutRef()[index]
 
         if (drag.id === "effect") {
             if (!ref) return
             const data: any[] = removeDuplicates([...(ref.data?.effects || []), ...drag.data])
-            history.newData = { key: "effects", data, dataIsArray: true, indexes: [effectIndex] }
+            history.newData = { key: "effects", data, dataIsArray: true, indexes: [index] }
             return history
         }
 

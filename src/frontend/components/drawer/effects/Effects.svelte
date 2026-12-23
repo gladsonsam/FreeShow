@@ -83,7 +83,7 @@
                     on:mouseleave={() => (hover = null)}
                 >
                     <!-- icons -->
-                    <EffectIcons columns={$mediaOptions.columns} effectId={effect.id} hideUnder={backgrounds} />
+                    <EffectIcons columns={$mediaOptions.columns} effectId={effect.id} />
 
                     <SelectElem id="effect" data={effect.id} fill draggable>
                         <Zoomed {resolution} background={effect.items?.length ? "var(--primary);" : effect.color || "var(--primary);"} checkered={!!effect.items?.length}>

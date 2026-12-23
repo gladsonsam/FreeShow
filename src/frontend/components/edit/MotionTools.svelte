@@ -2,7 +2,6 @@
     import { onDestroy } from "svelte"
     import type { MotionItem } from "../../../types/Effects"
     import { effects } from "../../stores"
-    import { translateText } from "../../utils/language"
     import { mediaExtensions } from "../../values/extensions"
     import { clone } from "../helpers/array"
     import { hexToHSL, hslToHex } from "../helpers/color"
@@ -22,10 +21,10 @@
 
     const palettes = Object.values(motionPalettes)
     const sliders = [
-        { id: "speed", label: "edit.speed", max: 3 },
-        { id: "size", label: "edit.size", min: 0.5, max: 2.5 },
-        { id: "glow", label: "draw.glow", max: 1 },
-        { id: "brightness", label: "filter.brightness", max: 1 }
+        { id: "speed", label: "edit.speed", max: 300 },
+        { id: "size", label: "edit.size", min: 50, max: 250 },
+        { id: "glow", label: "draw.glow", max: 100 },
+        { id: "brightness", label: "filter.brightness", max: 100 }
     ]
 
     // changes show instantly, and are added as one undo step when done
@@ -33,23 +32,16 @@
     let timeout: NodeJS.Timeout | undefined
     function change(values: Partial<MotionItem>) {
         if (!before) before = clone($effects[effectId].items)
-        setItems($effects[effectId].items.map((a, i) => (i === index ? { ...a, ...values } : a)))
+        $effects[effectId].items = $effects[effectId].items.map((a, i) => (i === index ? { ...a, ...values } : a))
         clearTimeout(timeout)
         timeout = setTimeout(save, 500)
-    }
-
-    function setItems(items: any[]) {
-        effects.update((a) => {
-            a[effectId].items = items
-            return a
-        })
     }
 
     function save() {
         clearTimeout(timeout)
         if (!before || !$effects[effectId]) return
         const data = clone($effects[effectId].items)
-        setItems(before)
+        $effects[effectId].items = before
         before = null
         history({ id: "UPDATE", newData: { key: "items", data }, oldData: { id: effectId }, location: { page: "edit", id: "effect_key" } })
     }
@@ -67,16 +59,21 @@
 
     const pick = (list: any[]) => list[Math.floor(Math.random() * list.length)]
     function surprise() {
-        change({ look: pick(isPhoto ? photoLooks : motionLooks), colors: pick(palettes), air: pick(motionAir), seed: pick([...Array(50).keys()]), size: 0.8 + Math.random() * 0.8 })
+        change({ look: pick(isPhoto ? photoLooks : motionLooks), colors: pick(palettes), air: pick(motionAir), seed: Math.floor(Math.random() * 50), size: 0.8 + Math.random() * 0.8 })
     }
 
     // draw one at a time, as each look must be prepared the first time
     function thumbnail(canvas: HTMLCanvasElement, data: { look: string; colors: string[]; media?: string; i: number }) {
         let drawn = ""
         function update({ look, colors, media, i }: typeof data) {
-            if (drawn === colors.join() + media) return
-            drawn = colors.join() + media
-            setTimeout(() => drawMotionBackground(canvas.getContext("2d")!, { ...createMotionItem(look), colors, media, brightness: 0.7 }, 20), i * 30)
+            const key = colors.join() + media
+            if (drawn === key) return
+            drawn = key
+            setTimeout(() => {
+                const ctx = canvas.getContext("2d")!
+                ctx.clearRect(0, 0, 192, 108)
+                drawMotionBackground(ctx, { ...createMotionItem(look), colors, media, brightness: 0.7 }, 20)
+            }, i * 30)
         }
         update(data)
         return { update }
@@ -90,44 +87,35 @@
 
 <MaterialFilePicker label="motion.photo" value={item.media} filter={{ name: "Media files", extensions: mediaExtensions }} on:change={(e) => setMedia(e.detail)} allowEmpty />
 
-{#if item.media}
+{#each item.media ? [photoLooks, motionLooks] : [motionLooks] as looks (looks)}
     <div class="grid" style="--columns: 3;">
-        {#each photoLooks as look, i}
+        {#each looks as look, i}
             <button class:active={item.look === look} on:click={() => change({ look })}>
                 <canvas width="192" height="108" use:thumbnail={{ look, colors: item.colors, media: item.media, i }} />
-                <span>{translateText("motion." + look)}</span>
+                <span><T id="motion.{look}" /></span>
             </button>
         {/each}
     </div>
-{/if}
-
-<div class="grid" style="--columns: 3;">
-    {#each motionLooks as look, i}
-        <button class:active={item.look === look} on:click={() => change({ look })}>
-            <canvas width="192" height="108" use:thumbnail={{ look, colors: item.colors, i }} />
-            <span>{translateText("motion." + look)}</span>
-        </button>
-    {/each}
-</div>
+{/each}
 
 <div class="grid" style="--columns: 6;">
     {#each palettes as colors}
-        <button class="palette" class:active={item.colors.join() === colors.join()} style="background: linear-gradient(135deg, {colors.join()});" on:click={() => change({ colors })} />
+        <button class:active={item.colors.join() === colors.join()} style="height: 28px;background: linear-gradient(135deg, {colors.join()});" on:click={() => change({ colors })} />
     {/each}
 </div>
 
 <MaterialColorInput label="edit.color" value={item.colors[2]} on:input={(e) => setColor(e.detail)} />
 <MaterialColorInput label="motion.highlight" value={item.colors[3]} on:input={(e) => change({ colors: [...item.colors.slice(0, 3), e.detail] })} />
 
-<p class="label"><T id="motion.particles" /></p>
+<p style="padding: 8px 0 4px;font-size: 0.8em;opacity: 0.8;"><T id="draw.particles" /></p>
 <div class="chips">
     {#each motionAir as air}
-        <button class:active={item.air === air} on:click={() => change({ air })}>{translateText(air === "none" ? "main.none" : "motion." + air)}</button>
+        <button class:active={item.air === air} on:click={() => change({ air })}><T id={air === "none" ? "main.none" : "motion." + air} /></button>
     {/each}
 </div>
 
 {#each sliders as { id, label, min, max }}
-    <MaterialNumberInput {label} value={item[id] * 100} min={(min || 0) * 100} max={max * 100} step={5} showSlider on:change={(e) => change({ [id]: e.detail / 100 })} />
+    <MaterialNumberInput {label} value={item[id] * 100} {min} {max} step={5} showSlider on:change={(e) => change({ [id]: e.detail / 100 })} />
 {/each}
 <MaterialNumberInput label="motion.variation" value={item.seed} max={50} showSlider on:change={(e) => change({ seed: e.detail })} />
 <MaterialToggleSwitch label="motion.readable" checked={item.readable} on:change={(e) => change({ readable: e.detail })} />
@@ -142,7 +130,6 @@
 
     /* override parent */
     button {
-        position: relative;
         padding: 0 !important;
         border: none;
         border-radius: 4px;
@@ -174,15 +161,6 @@
         overflow: hidden;
     }
 
-    .palette {
-        height: 28px;
-    }
-
-    .label {
-        padding: 8px 0 4px;
-        font-size: 0.8em;
-        opacity: 0.8;
-    }
     .chips {
         display: flex;
         flex-wrap: wrap;
