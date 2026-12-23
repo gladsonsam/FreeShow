@@ -1,3 +1,6 @@
+import { videoPlaybackPriority } from "../../audio/playbackPriority"
+import { heardText } from "../../audio/lyrics/heardWords"
+import { songRecognitionController } from "../../audio/lyrics/songRecognitionController"
 import { get } from "svelte/store"
 import { ai, sttTranscript } from "../../stores"
 import { newToast } from "../../utils/common"
@@ -27,9 +30,13 @@ export class Transcript {
     private static readonly INTERIM_DEBOUNCE_MS = 350
 
     static push(part: TranscriptPart) {
-        if (!get(ai).enabled) return
+        if (!get(ai).enabled || get(videoPlaybackPriority)) return
 
-        const textPart = part.text.trim()
+        songRecognitionController.receive(part)
+
+        // Sound labels such as "[Music]" are not speech, but used to be matched to Bible verses.
+        const textPart = heardText(part.text)
+        if (!textPart && !part.interim) return
 
         sttTranscript.update((t) => {
             if (part.interim) return { ...t, unprocessed: textPart }
@@ -56,6 +63,13 @@ export class Transcript {
         }
     }
 
+    static clearPending() {
+        if (this.interimTimeout) clearTimeout(this.interimTimeout)
+        this.interimTimeout = null
+        sttTranscript.update((t) => ({ ...t, unprocessed: "" }))
+        this.lastSentWords = get(sttTranscript).finalized.trim().split(/\s+/).filter(Boolean).slice(-this.MAX_CHUNK_WORDS)
+    }
+
     static copy() {
         const text = get(sttTranscript).finalized
         if (!text) return
@@ -65,6 +79,7 @@ export class Transcript {
     }
 
     private static processPendingChunk() {
+        if (get(videoPlaybackPriority)) return
         const chunk = this.getTranscriptChunk()
         if (chunk.newWordsCount === 0) return
 
@@ -148,3 +163,7 @@ export class Transcript {
         return 0
     }
 }
+
+videoPlaybackPriority.subscribe((playing) => {
+    if (playing) Transcript.clearPending()
+})

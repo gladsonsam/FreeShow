@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { currentWindow } from "../../../stores"
+    import { currentWindow, special } from "../../../stores"
     import Icon from "../../helpers/Icon.svelte"
     import { formatUrl } from "../../helpers/websiteControls"
     import Button from "../../inputs/Button.svelte"
@@ -90,6 +90,7 @@
                 src: parsedSrc,
                 zoom,
                 isOutput: $currentWindow === "output",
+                hideCursor: !!$special.hideCursor,
                 outputId,
                 onReady: (_, ctrl) => {
                     controller = ctrl

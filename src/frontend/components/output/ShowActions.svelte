@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { Output } from "../../../types/Output"
     import type { LayoutRef } from "../../../types/Show"
-    import { activeEdit, activeFocus, activePage, activePopup, activeShow, focusMode, outLocked, playerVideos, popupData, showsCache } from "../../stores"
+    import { activeEdit, activeFocus, activePage, activePopup, activeShow, autoLyrics, focusMode, outLocked, playerVideos, popupData, showsCache, special } from "../../stores"
     import Icon from "../helpers/Icon.svelte"
     import { refreshOut, setOutput } from "../helpers/output"
     import { OutputHelper } from "../helpers/OutputHelper"
@@ -58,6 +58,10 @@
     // PLAY OR REFRESH
     $: shouldRefresh = !!(overlayActive || slideActive || websiteActive) // || audioActive || mediaActive
     $: shouldPlay = !!(currentOverlay || currentShow || currentWebsite) // || currentAudio || currentMedia
+
+    // auto lyrics
+    $: lyricsOn = !!$special.autoLyrics?.enabled
+    $: lyricsError = lyricsOn && $autoLyrics.status === "error"
 
     function playCurrent(e: any) {
         if (currentOverlay) {
@@ -128,6 +132,18 @@
         }}
     >
         <Icon size={1.2} id="transition" white={!!customTransition} />
+    </MaterialButton>
+
+    <!-- auto lyrics: listen to the band & follow the song -->
+    <MaterialButton
+        title="popup.auto_lyrics"
+        red={lyricsError}
+        on:click={() => {
+            popupData.set({})
+            activePopup.set("auto_lyrics")
+        }}
+    >
+        <Icon size={1.2} id="microphone" white={lyricsOn && !lyricsError} />
     </MaterialButton>
 </span>
 

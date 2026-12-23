@@ -1,3 +1,5 @@
+import { getActiveLyricsOutput } from "../../audio/lyrics/activeOutput"
+import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { get, type Unsubscriber } from "svelte/store"
 import { uid } from "uid"
 import type { AiSuggestion, MatchResult } from "../../../types/ai/Ai"
@@ -6,7 +8,8 @@ import { startScripture } from "../../components/actions/apiHelper"
 import { keysToID } from "../../components/helpers/array"
 import { getFirstActiveOutput } from "../../components/helpers/output"
 import { setActiveScripture } from "../../converters/bible"
-import { ai, aiSmartAction, aiSuggestions, drawerTabsData, outputs, scriptures } from "../../stores"
+import { ai, aiSmartAction, aiSuggestions, categories, drawerTabsData, outputs, scriptures, shows } from "../../stores"
+import { logTrainingEvent } from "../../training/events"
 import { newToast } from "../../utils/common"
 import { getLLMManager } from "../llm/llmManager"
 import { BibleCacheManager } from "../scripture/BibleCacheManager"
@@ -14,15 +17,20 @@ import { detectBibleVersion } from "../scripture/BibleVersionDetector"
 import { isReferenceWithin } from "../scripture/references"
 
 export class AiManager {
+    static cancelDetection() {
+        this.latestSearchId++
+    }
+
     private static lastMatch: number = 0
     private static MAX_LLM_REQUEST_AFTER_MATCH = 5000
     private static latestSearchId: number = 0
 
     static async processSTTChunk(chunk: { chunkWithOverlap: string; newWordsCount: number; confidence?: number }) {
+        if (get(videoPlaybackPriority)) return
         this.triggerBackgroundPreload()
 
         const searchId = ++this.latestSearchId
-        const isCancelled = () => searchId !== this.latestSearchId
+        const isCancelled = () => searchId !== this.latestSearchId || get(videoPlaybackPriority)
 
         const stringMatch = await this.stringDetection(chunk.chunkWithOverlap, isCancelled)
         if (isCancelled()) return
@@ -40,6 +48,7 @@ export class AiManager {
 
         // only report to LLM if nothing is auto detected
         const llmMatch = await llmManager.detectMatch(chunk)
+        if (isCancelled()) return
         if (llmMatch) {
             this.newMatch(llmMatch)
             this.lastMatch = Date.now()
@@ -77,25 +86,27 @@ export class AiManager {
         let activeBibleId = get(drawerTabsData)?.scripture?.activeSubTab
         if (!activeBibleId) return null
 
-        let scriptureData = get(scriptures)[activeBibleId]
-        // if it's a collection, use the first version only for detection
-        if (scriptureData?.collection?.versions?.length) {
-            activeBibleId = scriptureData.collection.versions[0]
-            scriptureData = get(scriptures)[activeBibleId]
-        }
-        if (!scriptureData || scriptureData.collection) return null
-
-        if (scriptureData.api) {
-            if (!this.scriptureAlerted) newToast("Please use a local Bible instead of an API Bible for the auto detection!")
+        const scriptureData = get(scriptures)[activeBibleId]
+        const localIds = new Set(this.getLocalScriptureIds())
+        const activeBibleIds = [...new Set(scriptureData?.collection?.versions || [activeBibleId])].filter((id) => localIds.has(id))
+        if (!activeBibleIds.length) {
+            if (!this.scriptureAlerted && !get(ai).quiet) newToast("Please use a local Bible instead of an API Bible for the auto detection!")
             this.scriptureAlerted = true
             return null
         }
 
-        const match = await this.bibleDetection(activeBibleId, textChunk, isCancelled)
+        // Collections have no verse data of their own. Search their local members
+        // while keeping the selected collection for bilingual presentation.
+        const matches = (await Promise.all(activeBibleIds.map((id) => this.bibleDetection(id, textChunk, isCancelled)))).filter((match): match is MatchResult => !!match)
+        if (isCancelled?.()) return null
+        const match = matches.find((candidate) => candidate.scriptureMatchType !== "content") || matches.sort((a, b) => (b.confidence || 0) - (a.confidence || 0))[0]
         if (!match) return null
 
         // reference type matches stays on the active scripture
         if (match.scriptureMatchType !== "content") return match
+
+        // Lyrics quote the Bible all the time. While a song is up, only an explicit reference counts.
+        if (this.isSongOnScreen()) return null
 
         let highestConfidence = match.confidence || 0
 
@@ -103,7 +114,7 @@ export class AiManager {
         Promise.all(
             this.getLocalScriptureIds().map(async (id) => {
                 // already checked
-                if (id === activeBibleId) return
+                if (activeBibleIds.includes(id)) return
 
                 const otherMatch = await this.bibleDetection(id, textChunk, isCancelled)
                 if (otherMatch?.confidence && otherMatch.confidence > highestConfidence) {
@@ -114,6 +125,12 @@ export class AiManager {
         )
 
         return match
+    }
+
+    private static isSongOnScreen() {
+        const slide = getActiveLyricsOutput(get(outputs))?.slide
+        const category = slide?.id ? get(shows)[slide.id]?.category || "" : ""
+        return category === "song" || get(categories)[category]?.icon === "song"
     }
 
     private static async bibleDetection(id: string, textChunk: string, isCancelled?: () => boolean) {
@@ -142,6 +159,17 @@ export class AiManager {
             confidence: match.confidence
         }
         if (match.scriptureIsNewTranslation) suggestionDraft.scriptureTranslation = match.scriptureTranslation
+
+        const { type, content, confidence, scriptureMatchType, scriptureTranslation } = match
+        logTrainingEvent("scripture_suggestion", {
+            type,
+            content,
+            confidence,
+            scriptureMatchType,
+            scriptureTranslation,
+            visible: !get(ai).quiet
+        })
+        if (get(ai).quiet) return
 
         const trigger = () => this.triggerMatchAction(match)
 
@@ -284,3 +312,7 @@ export class AiManager {
         })
     }
 }
+
+videoPlaybackPriority.subscribe((playing) => {
+    if (playing) AiManager.cancelDetection()
+})

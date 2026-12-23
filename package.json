@@ -47,6 +47,7 @@
         "---CHECKING---": "",
         "test": "npm-run-all -s test:unit test:playwright test:format test:svelte",
         "test:unit": "vitest run --config config/testing/vitest.config.ts",
+        "test:lyrics": "vite-node scripts/autoLyricsHarness.ts --",
         "test:playwright": "npx playwright test --config config/testing/playwright.config.ts",
         "test:outputs": "npm run build && npx playwright test --config config/testing/outputs/playwright.config.ts",
         "test:format": "npx prettier --config config/formatting/.prettierrc.yaml --check src scripts",
@@ -56,7 +57,9 @@
         "lint:electron": "eslint -c config/linting/eslint.electron.json --ext .js,.ts src/electron --fix",
         "lint:frontend": "eslint -c config/linting/eslint.frontend.json --ext .js,.ts src/frontend --fix",
         "lint:svelte": "eslint -c config/linting/eslint.svelte.js --ext .svelte src/frontend --fix",
-        "lint:styles": "npx stylelint 'src/frontend/**/*.{css,scss,svelte}' --config config/linting/.stylelintrc.json"
+        "lint:styles": "npx stylelint 'src/frontend/**/*.{css,scss,svelte}' --config config/linting/.stylelintrc.json",
+        "test:lyrics:audio": "vite-node scripts/audioLyricsReplay.ts --",
+        "test:service": "vite-node scripts/serviceReplay.ts --"
     },
     "devDependencies": {
         "@electron/notarize": "^2.5.0",
@@ -94,6 +97,7 @@
         "eslint-plugin-jsdoc": "^39.9.1",
         "eslint-plugin-prefer-arrow": "^1.2.3",
         "eslint-plugin-svelte3": "^4.0.0",
+        "fake-indexeddb": "^6.2.5",
         "firebase": "^12.15.0",
         "npm-run-all2": "^9.0.1",
         "pdfjs-dist": "^6.5.438",

@@ -6,6 +6,7 @@ export type PersistentWebviewOptions = {
     src: string
     zoom?: number
     isOutput?: boolean
+    hideCursor?: boolean
     outputId?: string
     onReady?: (webview: any, controller: WebviewController) => void
     onNavigate?: (url: string) => void
@@ -22,6 +23,9 @@ type AttachedSlot = {
     isNavigating?: boolean
     isDomReady?: boolean
     isMuted?: boolean
+    cursorCSSKey?: string
+    cursorPending?: boolean
+    cursorGeneration?: number
     options?: PersistentWebviewOptions
 }
 
@@ -59,10 +63,7 @@ export type WebviewController = {
     getCurrentUrl: () => string
 }
 
-export function attachPersistentWebview(
-    targetNode: HTMLElement,
-    options: PersistentWebviewOptions
-) {
+export function attachPersistentWebview(targetNode: HTMLElement, options: PersistentWebviewOptions) {
     let currentSrc = options.src
     if (!currentSrc) return
 
@@ -116,6 +117,10 @@ export function attachPersistentWebview(
         webview.addEventListener("dom-ready", () => {
             const currentOptions = slot!.options || options
             slot!.isDomReady = true
+            slot!.cursorGeneration = (slot!.cursorGeneration || 0) + 1
+            slot!.cursorCSSKey = undefined
+            slot!.cursorPending = false
+            syncWebviewCursor(slot!)
             applyWebviewStyle(webview, currentOptions.zoom, currentOptions.isOutput, slot!.isMuted)
             slot!.options?.onReady?.(webview, controller)
 
@@ -166,6 +171,7 @@ export function attachPersistentWebview(
     }
 
     slot.options = options
+    syncWebviewCursor(slot)
 
     function navigateHistory(delta: number) {
         const newIndex = slot!.historyIndex + delta
@@ -225,6 +231,7 @@ export function attachPersistentWebview(
         update(newOptions: typeof options) {
             if (inner) return inner.update(newOptions)
             slot!.options = newOptions
+            syncWebviewCursor(slot!)
             if (newOptions.src !== currentSrc) {
                 detach()
                 inner = attachPersistentWebview(targetNode, newOptions)
@@ -273,4 +280,36 @@ function applyWebviewStyle(webview: any, zoom = 100, isOutput = false, isMuted =
     } catch (err) {
         console.debug("Failed applying webview style:", err)
     }
+}
+
+// Output CSS cannot cross into a webview's guest document. Keep the injected
+// stylesheet with the pooled webview and refresh it after each navigation.
+function syncWebviewCursor(slot: AttachedSlot) {
+    if (!slot.isDomReady || slot.cursorPending) return
+    const hide = !!slot.options?.isOutput && !!slot.options?.hideCursor
+    if (hide === !!slot.cursorCSSKey) return
+
+    const generation = slot.cursorGeneration
+    slot.cursorPending = true
+    const update = async () => {
+        try {
+            if (hide) {
+                const key = await slot.webview.insertCSS("* { cursor: none !important; }")
+                if (generation === slot.cursorGeneration) slot.cursorCSSKey = key
+            } else {
+                await slot.webview.removeInsertedCSS(slot.cursorCSSKey)
+                if (generation === slot.cursorGeneration) slot.cursorCSSKey = undefined
+            }
+        } catch (err) {
+            console.debug("Webview cursor update failed:", err)
+        } finally {
+            if (generation === slot.cursorGeneration) {
+                slot.cursorPending = false
+                // The setting may have changed while Electron applied the CSS.
+                const stillHide = !!slot.options?.isOutput && !!slot.options?.hideCursor
+                if (stillHide !== hide) syncWebviewCursor(slot)
+            }
+        }
+    }
+    void update()
 }

@@ -1,3 +1,5 @@
+import { TrainingCapture } from "../../training/TrainingCapture"
+import { randomUUID } from "node:crypto"
 import type { SttEngineOptions } from "../../../types/ai/AiSettings"
 import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
@@ -12,6 +14,10 @@ const sanitizeError = (msg: string) => msg.replace(/\s+/g, " ").trim().slice(0, 
 
 export class SpeechToText {
     static transcriberEngine: SttEngine | null = null
+    private static trainingInfo: Record<string, unknown> = {}
+    private static trainingSession = ""
+    private static trainingSamples = 0
+    private static trainingAnchorAt = 0
     static sessionToken = 0
     private static segmentListeners = new Set<SegmentListener>()
 
@@ -28,6 +34,11 @@ export class SpeechToText {
         }
 
         this.transcriberEngine = created.transcriber
+        this.trainingSession = randomUUID()
+        this.trainingSamples = 0
+        this.trainingAnchorAt = 0
+        this.trainingInfo = { engine, language: options.language || "en", model: options.model || (engine === "lyrics-whisper" ? "Whisper medium int8" : "Nemotron") }
+        TrainingCapture.event("transcription_session_start", { transcriptionSessionId: this.trainingSession, engine, language: options.language || "en", model: options.model || (engine === "lyrics-whisper" ? "Whisper medium int8" : "Nemotron"), annotationStatus: "machine generated, unverified", segmentTiming: "decoder segment/window, not verified word timing" })
 
         try {
             await this.transcriberEngine.start()
@@ -43,35 +54,47 @@ export class SpeechToText {
         return { started: true }
     }
 
-    static stop() {
-        this.stopInternal(true)
+    static stop(discard = false) {
+        return this.stopInternal(true, discard)
     }
 
-    private static async stopInternal(emitStatus: boolean) {
+    private static async stopInternal(emitStatus: boolean, discard = false) {
         this.sessionToken++
         const active = this.transcriberEngine
         this.transcriberEngine = null
         if (!active) return
 
         try {
-            await active.stop()
+            await active.stop(discard)
         } catch (err) {
             console.error("Error stopping STT engine:", err)
         }
 
+        TrainingCapture.endAudio()
+        TrainingCapture.event("transcription_session_end", { transcriptionSessionId: this.trainingSession, receivedSamples: this.trainingSamples })
+        this.trainingSession = ""
         sendToMain(ToMain.AI_TRANSCRIPT, { text: "", interim: true })
         if (emitStatus) sendToMain(ToMain.AI_STATUS, { state: "stopped" })
     }
 
     static pushAudio(buffer: Uint8Array) {
+        if (this.transcriberEngine && buffer?.byteLength) {
+            TrainingCapture.audio(buffer)
+            this.trainingSamples += Math.floor(buffer.byteLength / 2)
+            const now = Date.now()
+            if (now - this.trainingAnchorAt >= 5000) {
+                this.trainingAnchorAt = now
+                TrainingCapture.event("transcription_audio_anchor", { transcriptionSessionId: this.trainingSession, ...this.trainingInfo, sampleRate: 16000, receivedSamples: this.trainingSamples, blockSamples: Math.floor(buffer.byteLength / 2), receivedUtcMs: now, annotationStatus: "audio clock anchored at IPC receipt; capture latency uncalibrated" })
+            }
+        }
         this.transcriberEngine?.pushAudio(buffer)
     }
 
     private static async createEngine(engine: string, options: SttEngineOptions): Promise<{ transcriber: SttEngine } | { error: string }> {
-        if (engine === "nemotron") {
-            const status = await LocalModelManager.getStatus("nemotron")
+        if (engine === "nemotron" || engine === "lyrics-whisper") {
+            const status = await LocalModelManager.getStatus(engine)
             if (!status.ready) return { error: status.error || "Nemotron could not be initialized" }
-            return { transcriber: new NemotronTranscriber({ ...options }, this.onSegment, this.onError, this.onInterim) }
+            return { transcriber: new NemotronTranscriber({ ...options }, this.onSegment, this.onError, this.onInterim, engine === "lyrics-whisper" ? "whisper" : "nemotron") }
         }
 
         console.error(`Unknown STT engine: ${engine}`)
@@ -82,6 +105,7 @@ export class SpeechToText {
     static removeSegmentListener = (listener: SegmentListener) => this.segmentListeners.delete(listener)
 
     private static onSegment = (segment: TranscriberSegment) => {
+        TrainingCapture.event("transcript_segment", { transcriptionSessionId: this.trainingSession, ...this.trainingInfo, ...segment, annotationStatus: "machine generated, unverified" })
         sendToMain(ToMain.AI_TRANSCRIPT, segment)
         this.segmentListeners.forEach((listener) => listener(segment))
     }

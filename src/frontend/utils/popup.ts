@@ -96,6 +96,7 @@ import UpdateManager from "../components/main/popups/UpdateManager.svelte"
 import PerformanceMonitor from "../components/settings/tabs/PerformanceMonitor.svelte"
 import Variable from "../components/main/popups/Variable.svelte"
 import { activePopup, popupData } from "../stores"
+import AutoLyrics from "../components/main/popups/AutoLyrics.svelte"
 
 export const popups: { [key in Popups]: ComponentType } = {
     initialize: Initialize,
@@ -191,7 +192,8 @@ export const popups: { [key in Popups]: ComponentType } = {
     sync_folders: SyncFolders,
     node_options: NodeOptions,
     ai_model_manager: AiModelManager,
-    ai_chat: AiChat
+    ai_chat: AiChat,
+    auto_lyrics: AutoLyrics
 }
 
 export function waitForPopupData(popupId: Popups): Promise<any> {

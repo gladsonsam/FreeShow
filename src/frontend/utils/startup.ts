@@ -1,3 +1,4 @@
+import { refreshTrainingStatus } from "../training/capture"
 import { get } from "svelte/store"
 import type { ContentProviderId } from "../../electron/contentProviders/base/types"
 import { OUTPUT, STARTUP } from "../../types/Channels"
@@ -6,6 +7,7 @@ import { checkStartupActions } from "../components/actions/actions"
 import { syncIcsCalendars } from "../components/drawer/calendar/calendars"
 import { getTimeFromInterval } from "../components/helpers/time"
 import { requestMain, requestMainMultiple, sendMain, sendMainMultiple } from "../IPC/main"
+import { autoLyricsController } from "../audio/lyrics/autoLyricsController"
 import { cameraManager } from "../media/cameraManager"
 import { activePopup, activeProfile, alertMessage, cachePath, cloudSyncData, contentProviderData, currentWindow, dataPath, deviceId, driveKeys, isDev, isOptimizedMode, loaded, loadedState, os, outputs, profiles, providerConnections, shows, special, version, windowState } from "../stores"
 import { startTracking } from "./analytics"
@@ -75,6 +77,10 @@ async function startupMain() {
     // before storeSubscriber, so the signatures see every message
     setBeforeOutputSend(renderSignatureHook)
     storeSubscriber()
+    void refreshTrainingStatus()
+    // Restore live song recognition independently of the taught-arrangement follower.
+    const autoLyricsSettings = get(special).autoLyrics
+    if (autoLyricsSettings?.enabled || autoLyricsSettings?.recognizeSongs) autoLyricsController.applySettings(autoLyricsSettings)
     remoteListen()
 
     const hasProfiles = Object.keys(get(profiles)).filter((a) => a !== "admin").length > 0
