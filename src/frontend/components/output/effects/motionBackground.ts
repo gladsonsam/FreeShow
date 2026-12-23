@@ -2,249 +2,346 @@ import type { Effect, MotionItem } from "../../../../types/Effects"
 import { hexToRgb } from "../../helpers/color"
 import { encodeFilePath, getExtension, getMediaType, isLocalFile, locateMediaFile } from "../../helpers/media"
 
-// Every look is a GLSL function returning the light at a point (y: -0.5 to 0.5). Values above 1 glow.
-// R: resolution, T: time, S: seed, Z: size, C: colors (shadow, mid, main, highlight), A: air, P: photo
-
+// R: resolution, T: time, S: seed, Z: size, C: colors (shadow, mid, main, highlight), P: photo, N: random values
 const COMMON = `#version 300 es
-precision highp float;
-in vec2 uv; out vec4 o;
-uniform vec2 R; uniform float T, S, Z; uniform vec3 C[4]; uniform int A; uniform sampler2D P;
-float solid = 0.; // keeps glow away from silhouettes and black
-float fall(float a, float b, float x) { return 1. - smoothstep(a, b, x); }
-float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-vec2 h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(.1031, .103, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
-float corner(vec2 i, vec2 f) { return dot(h2(i) * 2. - 1., f); }
-float noise(vec2 p) {
-    vec2 i = floor(p), f = p - i, u = f * f * f * (f * (f * 6. - 15.) + 10.), x = vec2(1, 0);
-    return mix(mix(corner(i, f), corner(i + x, f - x), u.x), mix(corner(i + x.yx, f - x.yx), corner(i + 1., f - 1.), u.x), u.y);
-}
+precision highp float; precision highp int;
+uniform vec2 R; uniform float T, S, Z; uniform vec3 C[4]; uniform sampler2D P; uniform highp sampler3D N;
+const float LENS = 1.2;
 const mat2 M = mat2(.8, .6, -.6, .8);
+uint mixed(uint n) { n ^= n >> 15; n *= 2246822519u; n ^= n >> 13; n *= 3266489917u; return n ^ n >> 16; }
+float h1(ivec3 p) { return float(mixed(uint(p.x) * 1597334673u ^ uint(p.y) * 3812015801u ^ uint(p.z) * 2798796415u)) / 4294967295.; }
+vec2 h2(vec2 p) { return vec2(h1(ivec3(p, 1)), h1(ivec3(p, 2))); }
+vec3 rnd(int i, int k) { ivec3 q = ivec3(i, k, int(S)); return vec3(h1(q), h1(q + 1000), h1(q + 2000)); }
+mat2 spin(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+float noise(vec2 p) {
+    vec2 i = floor(p), f = p - i, x = vec2(1, 0); vec4 a = vec4(h1(ivec3(i, 0)), h1(ivec3(i + x, 0)), h1(ivec3(i + x.yx, 0)), h1(ivec3(i + 1., 0))); f *= f * (3. - 2. * f);
+    return mix(mix(a.x, a.y, f.x), mix(a.z, a.w, f.x), f.y);
+}
+float noise(vec3 p) { vec3 i = floor(p), f = p - i; return textureLod(N, (i + f * f * (3. - 2. * f) + .5) / 64., 0.).r; }
 float fbm(vec2 p, int n) { float a = .5, s = 0.; for (int i = 0; i < n; i++) { s += a * noise(p); p = M * p * 2.03 + 17.1; a *= .5; } return s; }
+float fbm(vec3 p, int n) { float a = .5, s = 0.; for (int i = 0; i < n; i++) { s += a * noise(p); p.xz = M * p.xz; p = p * 2.03 + 17.1; a *= .5; } return s; }
 vec3 ramp(float t) { t = clamp(t, 0., 1.) * 3.; return t < 1. ? mix(C[0], C[1], t) : t < 2. ? mix(C[1], C[2], t - 1.) : mix(C[2], C[3], t - 2.); }
+vec3 vivid(vec3 c) { return c / max(max(c.r, max(c.g, c.b)), .02); }
+`
+
+// Glowing particles in 3D: each is a line from a to b, that gets out of focus like in a real camera
+const POINTS: Record<string, { count: number; code: string }> = {
+    dust: {
+        count: 420,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1), box = vec3(5, 3.2, 3.6);
+    a = b = mod(r * box + T * vec3(.02, .012, -.02) + .12 * sin(T * .13 + s * 40.), box) - vec3(2.5, 1.6, -.35);
+    size = .0018 + .003 * s.x * s.x; focus = 1.8; lens = .03; c = mix(C[2], C[3], s.y) * (.4 + 1.6 * pow(.5 + .5 * sin(T * (.3 + s.z) + s.x * 60.), 3.)) * near(a.z, .35, 3.9) * 5.;
+}`
+    },
+    embers: {
+        count: 520,
+        code: `vec3 path(vec3 r, vec3 s, float t) {
+    float f = fract(r.x + t * (.035 + .05 * s.x)), y = -1.7 + 3.6 * f; vec2 w = vec2(noise(vec2(y * 1.1 + t * .12, s.y * 90.)), noise(vec2(y * 2.7 - t * .2, s.z * 90.))) - .5;
+    return vec3((r.y - .5) * 5. + w.x * 1.4 + w.y * .5, y, .6 + r.z * 3.6 + w.y * .4);
+}
+void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1); a = path(r, s, T); b = path(r, s, T - .05); if (b.y > a.y) b = a; float f = (a.y + 1.7) / 3.6;
+    size = .002 + .0035 * s.y * s.y; focus = 1.9; lens = .022; tail = 1.; c = mix(C[2], C[3], .5 * s.z) * 14. * pow(1. - f, 1.6) * smoothstep(0., .08, f) * (.5 + .5 * sin(T * (3. + 4. * s.x) + s.y * 60.)) * near(a.z, .7, 4.2);
+}`
+    },
+    snow: {
+        count: 700,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1), box = vec3(6, 4, 4.4);
+    a = b = mod(r * box + vec3(.05 * T + .16 * sin(T * .35 + s.x * 40.), -T * (.12 + .1 * s.y), 0), box) - vec3(3, 2, -.4);
+    size = .004 + .006 * s.z; focus = 2.; lens = .035; c = mix(vec3(1), C[3], .4) * 1.5 * near(a.z, .4, 4.8);
+}`
+    },
+    bokeh: {
+        count: 46,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1), box = vec3(4.6, 3, 2.4);
+    a = b = mod(r * box + T * vec3(.02, .015, 0) + .1 * sin(T * .11 + s * 40.), box) - vec3(2.3, 1.5, -.9);
+    size = .02; focus = .55; lens = .05 + .05 * s.x; c = mix(C[2], C[3], s.y) * (.5 + .5 * sin(T * (.2 + .3 * s.z) + s.x * 60.)) * 1.6 * near(a.z, .9, 3.3);
+}`
+    },
+    confetti: {
+        count: 620,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1), box = vec3(7, 5, 5.2), p = mod(r * box + vec3(.25 * sin(T * .25 + s.x * 40.), -T * (.1 + .12 * s.y), -T * .04), box) - vec3(3.5, 2.5, -.45);
+    float t = T * (.5 + s.x) + s.y * 40., u = s.z * 6.3 + T * (s.x - .5) * .5; vec3 d = vec3(cos(u) * cos(t), sin(u), cos(u) * sin(t)) * .042; a = p + d; b = p - d;
+    size = .0105; focus = 2.7; lens = .055; c = vivid(C[1 + int(s.z * 2.99)]) * (.5 + 4. * pow(abs(sin(t * 1.3)), 5.)) * 1.5 * near(p.z, .9, 5.6);
+}`
+    },
+    rain: {
+        count: 2600,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1), box = vec3(12, 9, 6), d = normalize(vec3(.42, -1, 0));
+    a = mod(r * box + d * T * (.5 + .7 * s.x), box) - vec3(6, 4.5, -.7); b = a - d * (.1 + .5 * s.y * s.y);
+    size = .0035 + .003 * s.z; focus = 3.2; lens = .035; tail = 1.6; c = mix(C[2], C[3], s.x * s.x) * (.25 + 5. * pow(s.z, 5.)) * 1.6 * near(a.z, 1.5, 6.7);
+}`
+    },
+    journey: {
+        count: 1500,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1); float z = mod(r.z * 14. - T * (.8 + .3 * s.x), 14.), w = r.x * 6.2832 + z * .06, q = .22 + 3.2 * sqrt(r.y);
+    a = vec3(q * cos(w), q * sin(w), z + .3); b = a + vec3(0, 0, .15 + .9 * s.y * s.y);
+    size = .004 + .005 * s.z; focus = 4.; lens = .02; tail = 1.; c = mix(vivid(C[1 + i % 2]), C[3], s.x * .7) * (.4 + 5. * pow(s.z, 4.)) * near(z, .9, 14.);
+}`
+    },
+    glitter: {
+        count: 24000,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1), box = vec3(6.4, 4, 4.4), p = mod(r * box + T * vec3(.035, .05 + .04 * s.x, -.02), box) - vec3(3.2, 2., -.45);
+    p.xy += .5 * (vec2(noise(vec3(p.xy * .8, T * .05 + S)), noise(vec3(p.yx * .8, T * .05 - S))) - .5); float n = smoothstep(.42, .75, fbm(vec3(p.xy * mat2(.8, .5, -.9, 1.4), p.z * .6) + vec3(S, -T * .06, 0), 3) * 1.12), k = pow(s.y, 14.);
+    a = b = p; size = .0012 + .004 * k; focus = 2.1; lens = .02; c = mix(C[2], C[3], .3 + .7 * s.z) * (.03 + 1.6 * n * n) * (3. + 34. * k) * (.25 + 2.2 * pow(.5 + .5 * sin(T * (.5 + s.x) + s.z * 90.), 6.)) * 3.4 * smoothstep(2.1, -1.2, p.y) * near(p.z, .7, 4.8);
+}`
+    },
+    trails: {
+        count: 150 * 64,
+        code: `vec3 strand(vec3 r, vec3 s, float t) {
+    float w = -1.3 + 3.7 * t + .1 * sin(T * .1 + S), q = 2.1 + (r.x - .5) * 1.5 + .16 * sin(w * 2.3 + r.y * 3. + T * .17); vec3 p = vec3(q * cos(w) * 1.25 - 1.5, q * sin(w) * .8 - 1.25, 3.1 + (r.y - .5) * 2.2 + .8 * sin(w * 1.3 + r.x * 1.6 + T * .08));
+    p.xy = spin(.35 * sin(S * 1.7)) * p.xy; return p + .07 * sin(vec3(5, 4, 3) * w + s * 40. + T * .2);
+}
+void particle(int i) {
+    int n = i / 64, k = i % 64; vec3 r = rnd(n, 0), s = rnd(n, 1); float t = float(k) / 63., run = fract(t * .8 - T * (.03 + .05 * s.x) + s.y); r.x = mix(r.x, floor(r.x * 4.) / 4. + .12, .72);
+    a = strand(r, s, t); b = strand(r, s, t - 1. / 63.); size = .0016 + .0016 * s.z * s.z; focus = 2.9; lens = .014; flat_ = true;
+    c = mix(mix(C[1], C[2], s.x), C[3], pow(run, 6.)) * (.03 + 2.6 * pow(run, 6.) * smoothstep(1., .94, run)) * (.15 + 1.6 * s.z * s.z) * smoothstep(0., .15, t) * smoothstep(1., .8, t) * 1.8 * near(a.z, .5, 6.5);
+}`
+    },
+    fibers: {
+        count: 170 * 26,
+        code: `vec3 strand(vec3 r, vec3 s, float t) {
+    float w = (r.x - .5) * 2.5, l = 1.5 + 1.3 * s.x, y = 1.; vec3 d = vec3(sin(w), cos(w) * .95, (r.y - .5) * .7);
+    vec3 q = vec3(0, -1.35, 2.5) + d * l * t; q.y -= .7 * t * t * l * (.35 + abs(d.x)); q.x += .16 * t * t * sin(T * .35 + s.y * 9. + t * 1.5) + .1 * t * (noise(vec2(T * .15, s.z * 50.)) - .5); return q;
+}
+void particle(int i) {
+    int n = i / 26, k = i % 26; vec3 r = rnd(n, 0), s = rnd(n, 1); float t = float(k) / 25., run = fract(T * .09 + s.y * 7.);
+    a = strand(r, s, t); b = strand(r, s, t - .04); if (k == 25) b = a; focus = 2.3; lens = k == 25 ? .035 : .01; size = k == 25 ? .0085 : .0015; flat_ = k < 25;
+    c = k == 25 ? mix(C[2], C[3], .6) * (3.5 + 3. * sin(T * (.5 + s.x) + s.z * 40.)) : mix(C[1], C[2], t) * (.04 + 1.3 * t * t * t + 3. * exp(-pow((t - run) * 14., 2.)));
+}`
+    },
+    wave: {
+        count: 300 * 110,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0); float x = (float(i % 300) + r.x) / 300. * 11. - 5.5, z = .7 + (float(i / 300) + r.y) / 110. * 6.5;
+    float h = .42 * sin(x * .75 + z * .9 + T * .22 + S) + .2 * sin(x * 1.9 - z * .6 - T * .27) + .55 * (noise(vec2(x * .8 + S, z * .9 - T * .12)) - .5);
+    a = b = vec3(x, -.62 + h + (r.z - .5) * .03, z); size = .0034 + .003 * r.z; focus = 2.3; lens = .05; float up = smoothstep(-.6, .7, h), spark = pow(.5 + .5 * sin(T * (.6 + r.x) + r.y * 90.), 14.);
+    c = mix(mix(C[1], C[2], up), C[3], up * up * .5) * (.12 + 1.6 * up * up + 9. * spark * up) * near(z, .7, 7.2);
+}`
+    },
+    halo: {
+        count: 15000,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1); float w = r.x * 6.2832 + T * .05 * (.5 + s.x), g = pow(s.y, 5.), k = noise(vec3(cos(w) * 1.7, sin(w) * 1.7, T * .12 + S)) - .5, m = noise(vec3(cos(w) * 5., sin(w) * 5., T * .2 + s.y * 1.5)) - .5;
+    vec2 off = vec2(cos(s.z * 6.2832 + T * .2), sin(s.z * 6.2832 + T * .2)) * (.01 + .3 * g) + k * vec2(.16, .5) + m * vec2(.12, .2); vec3 p = vec3((1.02 + off.x) * cos(w), (1.02 + off.x) * sin(w), off.y); p.yz = spin(.5) * p.yz; p.xz = spin(.25 * sin(T * .07 + S)) * p.xz;
+    a = b = p + vec3(0, 0, 2.7); size = .0032 + .003 * r.y; focus = 2.2; lens = .06; float lit = .5 + .5 * sin(w * 2. - T * .15 + S);
+    c = mix(mix(C[1], C[2], r.z), C[3], lit * .5) * (.1 + .6 * lit * lit + 4. * pow(.5 + .5 * sin(T * (.7 + r.y) + r.z * 90.), 16.));
+}`
+    },
+    heavens: {
+        count: 1700,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1); a = b = vec3((r.xy - .5) * vec2(9, 5.4), 3. + 3. * r.z); a.xy = b.xy = spin(T * .004) * a.xy; float k = pow(s.x, 12.);
+    size = .003 + .006 * k; focus = 4.; lens = .0; c = mix(vec3(1), mix(C[2], C[3], s.y), .6) * (.25 + 9. * k) * (.65 + .35 * sin(T * (.4 + s.z) + s.y * 60.));
+}`
+    },
+    lights: {
+        count: 170,
+        code: `void particle(int i) {
+    vec3 r = rnd(i, 0), s = rnd(i, 1); float z = 2. + 7. * r.z; a = b = vec3((mod(r.x + T * .0015 * (1. + s.x), 1.) - .5) * z * 1.7, (-.36 + .3 * pow(r.y, 1.6) * (i % 6 == 0 ? 2.4 : 1.)) * z, z);
+    size = .035; focus = 1.; lens = .07 + .04 * s.x; c = mix(vivid(C[2]), i % 4 == 0 ? vivid(C[1]) : C[3], s.y) * (.4 + 2.4 * s.z * s.z) * (.75 + .25 * sin(T * (.5 + s.y) + s.x * 60.)) * z * .55;
+}`
+    }
+}
+
+const POINTS_VERTEX = `
+out vec2 q; flat out vec3 v; flat out vec4 k;
+vec3 a, b, c; float size, focus, lens, tail; bool flat_;
+float near(float z, float from, float to) { return smoothstep(from, from + .5, z) * smoothstep(to, to - .8, z); }
+`
+const POINTS_VERTEX_END = `
+void main() {
+    particle(gl_InstanceID);
+    vec2 from = b.xy * LENS / b.z, d = a.xy * LENS / a.z - from, corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.; float z = .5 * (a.z + b.z), l = length(d), r = size * LENS / z, coc = lens * abs(1. / z - 1. / focus), w = max(r * 1.6, 1.6 / R.y) + coc;
+    vec2 n = l > 1e-5 ? d / l : vec2(1, 0); q = corner * vec2(l * .5 + (flat_ ? 0. : w), w);
+    k = vec4(l * .5, w, smoothstep(.35, .75, coc / w), tail); v = c * r * (2. * l + 3.14 * r) / (w * (2. * l + 3.14 * w));
+    gl_Position = b.z < .15 || a.z < .15 ? vec4(2, 2, 2, 1) : vec4((from + d * .5 + n * q.x + vec2(-n.y, n.x) * q.y) * Z * 2. * vec2(R.y / R.x, 1), 0, 1);
+}`
+const POINTS_FRAGMENT = `
+in vec2 q; flat in vec3 v; flat in vec4 k; out vec4 o;
+void main() {
+    float d = length(vec2(max(abs(q.x) - k.x, 0.), q.y)) / k.y; if (d > 1.) discard;
+    o = vec4(v * mix(2.6 * exp(-d * d * 5.), smoothstep(1., .9, d) * (.72 + .5 * d * d * d), k.z) * pow(clamp(.5 + .5 * q.x / (k.x + k.y), 0., 1.), k.w), 0);
+}`
+
+// The scene behind the particles: the light at a point (y: -0.5 to 0.5). Values above 1 glow.
+const SCENE = `in vec2 uv; out vec4 o;
+float wave(vec2 p) { return noise(p * 1.4) - .5; }
+float haze(vec2 p, float n) { return fbm(vec3(p * n, T * .05 + S), 4); }
 vec3 photo(vec2 p, float blur) {
     vec2 s = vec2(textureSize(P, 0)); p *= vec2(min(s.y / s.x, 9. / 16.), min(s.x / s.y * 9. / 16., 1.)); // cover the screen
     return pow(textureLod(P, p * min(Z, 1.) + .5, blur + max(0., log2(s.x / 1920.))).rgb, vec3(2.2));
 }
-float streaks(vec2 dir, float n, float t) { return noise(dir * n + vec2(t, S * 3.7)); }
-float stars(vec2 p, float z, float amount) {
-    vec2 g = p * z + S, id = floor(g), d = fract(g) - .5 - (h2(id) - .5) * .7; float s = h1(id + 7.);
-    return exp(-dot(d, d) * (90. + 260. * s)) * step(1. - amount, s) * (.55 + .45 * sin(T * (.6 + s) + s * 90.));
-}
-vec3 bokeh(vec2 p, float z, float amount, float k) {
-    vec2 g = mat2(cos(k + .4), sin(k + .4), -sin(k + .4), cos(k + .4)) * p * z + vec2(.012, -.018) * T * z + k * 13.7 + S, id = floor(g); float s = h1(id + k * 3.), r = .09 + .19 * s * s, e = .015 + .02 * k;
-    vec2 d = fract(g) - .5 - (h2(id + k * 7.) - .5) * (.8 - 2. * (r + e)) - .05 * vec2(sin(T * .4 + s * 40.), cos(T * .33 + s * 30.)); float l = length(d);
-    return mix(C[2], C[3], s * s) * fall(r - e, r + e, l) * (.45 + .55 * smoothstep(r * .4, r, l)) * step(1. - amount, h1(id + 91. + k)) * (.7 + .3 * sin(T * (.4 + s) + s * 60.));
-}
-// the center of the closest cell, and the distance to the two closest
-vec4 cells(vec2 g, float move, float t) {
-    vec2 i = floor(g), at = vec2(0), v; float a = 9., b = 9.;
-    for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { v = i + vec2(x, y); v += .5 + move * sin(h2(v) * 6.28 + t); float d = distance(g, v); if (d < a) { b = a; a = d; at = v; } else b = min(b, d); }
-    return vec4(at, a, b);
-}
 `
 
-const LOOKS = {
+const LOOKS: Record<string, string> = {
+    // particles in front of a soft light
+    glitter: `
+vec3 look(vec2 p) {
+    float y = p.y + .5, ray = pow(haze(vec2(p.x * 2.6, p.y * .22 + 3.), 2.), 2.) * 2.6, fog = haze(p, 2.2);
+    return C[0] * .25 + C[1] * exp(-y * 2.6) * (.25 + .55 * ray) * (.4 + fog) + C[2] * exp(-y * 6.) * (.15 + .35 * ray) * fog;
+}`,
+    trails: `vec3 look(vec2 p) { vec2 d = p - vec2(.45, -.3); return C[0] * .2 + C[1] * exp(-dot(d, d) * 5.) * haze(p, 2.) * .55; }`,
+    fibers: `vec3 look(vec2 p) { vec2 d = p - vec2(0, -.55); return C[0] * .15 + C[1] * exp(-dot(d, d) * 5.) * .5 * haze(p, 3.); }`,
+    wave: `vec3 look(vec2 p) { return C[0] * .35 + C[1] * (exp(-abs(p.y - .12) * 5.) * .35 * (.4 + haze(p * vec2(1, 2.5), 2.))); }`,
+    halo: `vec3 look(vec2 p) { float r = length(p * vec2(.85, 1)); return C[0] * .1 + C[1] * exp(-pow((r - .42) * 5., 2.)) * .1 * haze(p, 3.) * 2.; }`,
+    journey: `
+vec3 look(vec2 p) {
+    float r = length(p); vec2 d = p / max(r, .001); float ray = pow(noise(vec3(d * 6., T * .15 + S)) * .6 + noise(vec3(d * 17., T * .2)) * .5, 3.);
+    return C[0] * .15 + C[1] * exp(-r * 3.) * .5 + mix(C[2], C[3], exp(-r * 7.)) * (ray * exp(-r * 3.4) * .7 + exp(-r * 13.) * .8);
+}`,
+    confetti: `vec3 look(vec2 p) { vec2 d = p - vec2(0, .7); return C[0] * .2 + mix(C[0], C[1], .7) * exp(-dot(d, d) * 2.6) * .3 * (.6 + .8 * haze(p, 1.6)); }`,
+    rain: `vec3 look(vec2 p) { return C[0] * .3 + C[1] * smoothstep(-.3, 1.1, p.y + p.x * .3) * .2 * (.3 + haze(p, 2.)); }`,
+    lights: `vec3 look(vec2 p) { float h = p.y + .1; return C[0] * .3 + C[1] * exp(-h * h * 16.) * (.04 + .2 * haze(p * vec2(1, 2), 3.)) + C[2] * exp(-abs(h) * 14.) * .04; }`,
+
+    // light
+    glow: `
+vec3 look(vec2 p) {
+    p = spin(-.5 + .5 * sin(S * 1.3)) * p; vec3 c = C[0] * .15;
+    for (int i = 0; i < 3; i++) {
+        float k = float(i), e = p.y - .3 * sin(p.x * 1.25 + T * .1 + k * 2.2 + S) - .1 * sin(p.x * 2.7 - T * .08 + k * 1.3) - (k - 1.) * .36, lit = smoothstep(.25, .85, noise(vec2(p.x * 1.1 - T * .08 + k * 9., k * 4. + S + T * .05)) + .22), soft = .004 + .16 * noise(vec2(p.x * 1.7 + k * 5., S - T * .04));
+        float t = smoothstep(-soft, soft, e) * exp(-max(e, 0.) * (3.4 + 3. * (1. - lit))) * lit; c += ramp(t * 1.15) * t * (.25 + 1.1 * t);
+    }
+    return c;
+}`,
     silk: `
-float fold(vec2 p) { for (float i = 1.; i < 6.; i++) { p.x += .5 / i * sin(i * 1.5 * p.y + T * .31 + i * 1.7 + S); p.y += .42 / i * cos(i * 1.25 * p.x - T * .23 + i * 2.3); } return sin(p.x * 1.15 + p.y * .85); }
+float height(vec2 p) { p = spin(.6 + .3 * sin(S)) * p; p.y += .34 * sin(p.x * 1.1 + T * .11 + S) + .5 * noise(p * vec2(.5, .9) + T * .035 + S); float w = p.y * 5.2 + 1.7 * noise(p * vec2(.45, 1.6) + 7.); return .12 * sin(w) + .05 * sin(w * 2.3 + p.x * 1.2 + 1.) + .1 * noise(p * vec2(.7, 2.6) - T * .03) + .012 * sin(w * 5.3 + 4. * noise(p * 1.7)) + .02 * noise(p * vec2(1.6, 11.) + w * .5); }
 vec3 look(vec2 p) {
-    p = M * p * 2.3; float e = .012, h = fold(p); vec2 g = vec2(fold(p + vec2(e, 0)) - h, fold(p + vec2(0, e)) - h) / e;
-    vec3 n = normalize(vec3(-g * .42, 1)), l = normalize(vec3(.45, .7, .62)); float d = max(dot(n, l), 0.), s = pow(max(dot(n, normalize(l + vec3(0, 0, 1))), 0.), 46.);
-    return ramp(.08 + .28 * (h * .5 + .5) + .28 * d * d) * (.1 + 1.1 * d * d) + C[2] * pow(1. - n.z, 1.6) * .3 + mix(C[2], C[3], .6) * s * .6;
+    p *= 1.25; float e = .004, h = height(p); vec3 n = normalize(vec3(h - height(p + vec2(e, 0)), h - height(p + vec2(0, e)), e * .62)), l = normalize(vec3(-.6, .7, .42)); float shade = 1.;
+    for (int i = 1; i < 9; i++) { float t = float(i) * .035; shade = min(shade, 1. - smoothstep(0., .05, height(p + l.xy * t) - h - l.z * t * .75)); }
+    float d = max(dot(n, l), 0.) * (.25 + .75 * shade), v = 1. - n.z, s = pow(max(dot(n, normalize(l + vec3(0, 0, 1))), 0.), 22.) * shade;
+    return C[0] * .25 + mix(C[1], C[2], d) * (.03 + 1.9 * d * d) + C[2] * pow(v, 4.) * .2 + mix(C[2], C[3], .7) * s * s * 1.5;
 }`,
-    glory: `
-float cloud(vec2 p, int n) { vec2 q = vec2(noise(p * 1.1 + T * .05), noise(p * 1.1 - T * .04 + 5.)); return smoothstep(-.16, .34, fbm(p * vec2(1.5, 2.1) + q * .9 + vec2(T * .05, S), n)); }
+    chrome: `
+float height(vec2 p) { p += .5 * S; for (float i = 1.; i < 5.; i++) p += .62 / i * sin(i * 1.15 * p.yx + vec2(T * .16, -T * .13) + i * vec2(1.9, 3.1)); return .5 * sin(p.x + .6 * p.y) + .2 * cos(p.y * 1.7 - p.x * .4); }
 vec3 look(vec2 p) {
-    vec2 L = vec2(.3 * sin(S) + .1 * sin(T * .07), .6), st = (L - p) / 16., q = p + st * h1(gl_FragCoord.xy); float d = cloud(p, 6), r = length(p - L), a = 0., w = .09;
-    for (int i = 0; i < 16; i++) { a += (1. - smoothstep(.05, .7, cloud(q, 3))) * w; w *= .95; q += st; }
-    float lit = max(d - cloud(p + normalize(L - p) * .07, 5), 0.);
-    vec3 c = C[0] * (.28 + .3 * (1. - d)) + C[1] * .3 * exp(-r * 1.1) * (1. - .65 * d) + mix(C[2], C[3], .35 * exp(-r * 2.)) * pow(a, 2.4) * exp(-r * .75) * 1.25;
-    c += mix(C[2], C[3], .5) * (lit * exp(-r * 1.2) * 2. + exp(-r * r * 14.) * .45 * (1. - .7 * d));
-    return c * c * 1.5 / (c + .32);
+    p *= 1.9; float e = .01, h = height(p); vec3 n = normalize(vec3(h - height(p + vec2(e, 0)), h - height(p + vec2(0, e)), e * .75)), r = reflect(normalize(vec3(p * .3, -1)), n);
+    float up = r.y * .5 + .5, strip = smoothstep(.6, .84, up) * smoothstep(.87, .84, up), side = pow(smoothstep(.1, 1., r.x), 4.) + .7 * pow(smoothstep(.2, 1., -r.x), 4.), edge = pow(1. - max(n.z, 0.), 2.);
+    return C[0] * .3 + mix(C[1], C[2], up) * (.01 + .16 * pow(up, 5.)) + C[3] * strip * strip * 1.3 * (.3 + .7 * edge) + mix(C[2], C[1], step(r.x, 0.)) * side * .55;
 }`,
-    aurora: `
-vec3 look(vec2 p) {
-    vec3 c = C[0] * mix(.9, .25, smoothstep(-.5, .5, p.y)) + (stars(p, 26., .25) + stars(p, 48., .2)) * smoothstep(-.28, .05, p.y);
-    for (int i = 0; i < 4; i++) {
-        float k = float(i), x = p.x * (.75 + .22 * k) + k * 3.7 + S; x += .32 * noise(vec2(x * 1.1, T * .09 + k * 4.));
-        float y = p.y + .3 - .13 * k - .27 * noise(vec2(x * .85, T * .07 + k * 9.)) - .07 * sin(x * 2.6 + T * .17);
-        float ray = .45 + .75 * smoothstep(-.35, .6, noise(vec2(x * 16. + noise(vec2(x * 3., T * .2)) * 2., T * .16 + k))) + .25 * noise(vec2(x * 42., T * .25));
-        float I = smoothstep(-.035, .03, y) * exp(-max(y, 0.) * (3.4 + k * .5)) * ray * smoothstep(-.5, .35, noise(vec2(x * .7 - T * .04, k * 2. + 3.)) + .12);
-        c += mix(C[2], C[1], smoothstep(0., .55, y)) * I * (.9 - .12 * k) + C[3] * I * exp(-abs(y) * 30.) * .25;
-    }
+    fluted: `
+vec3 blobs(vec2 p) {
+    vec3 c = vec3(0); for (int i = 0; i < 5; i++) { float k = float(i); vec2 d = (p - vec2(.75 * sin(T * (.07 + .015 * k) + k * 2.4 + S), .34 * cos(T * (.09 - .01 * k) + k * 1.7 + S))) * vec2(1, .8); c += C[1 + i % 3] * exp(-dot(d, d) * (7. + 5. * float(i % 3))) * (i % 3 == 2 ? .8 : 1.1); }
     return c;
-}`,
-    ribbons: `
+}
 vec3 look(vec2 p) {
-    vec3 c = C[0] * (.35 + .5 * exp(-p.y * p.y * 9.));
+    float n = 15., x = p.x * n, u = fract(x) - .5, bend = u * abs(u) * 4.; vec3 c = vec3(0); for (int i = -2; i < 3; i++) c += blobs(vec2(p.x + bend * .27 + float(i) * .018, p.y)) * .2;
+    return C[0] * .2 + c * (.12 + .6 * smoothstep(.5, -.4, u)) + c * smoothstep(.05, 0., abs(u + .44)) * .6;
+}`,
+    shadows: `
+float leaves(vec2 p, float n, float soft) { p += .03 * sin(T * vec2(.5, .37) + p.yx * 3.); float d = 1.; vec2 i = floor(p * n); for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { vec2 j = i + vec2(x, y), r = h2(j + S); vec2 q = spin(.9 + (r.x - .5) * 1.7 + .2 * sin(T * .6 + r.y * 6.)) * (p * n - j - .5 - (r - .5) * .7); float w = .24 * (1. - pow(min(abs(q.x) / .5, 1.), 2.)) * smoothstep(.62, .3, q.x) - .02; d = min(d, abs(q.y) - w); } return smoothstep(-soft, soft, d); }
+vec3 look(vec2 p) {
+    float wall = fbm(p * 7., 5), grain = fbm(p * 60., 3); vec2 q = mat2(1, .32, -.42, 1) * (p - vec2(.08 * sin(S), .02 * sin(T * .1))), g = q * vec2(2.3, 1.75); float soft = .05 + .07 * smoothstep(.4, -.5, p.y);
+    vec2 pane = smoothstep(.5, .5 - soft * 2., abs(fract(g + .5) - .5) + .045); float in_ = pane.x * pane.y * smoothstep(1.03, .95, abs(g.x)) * smoothstep(1.03, .95, abs(g.y));
+    float tree = mix(1., leaves(p + vec2(.1, 0), 5.5, .13), smoothstep(-.35, .25, p.x + p.y * .7 + .15 * sin(S * 2.))) * mix(1., leaves(p * 1.1 + 4., 8., .2), .6 * smoothstep(.1, .8, p.x + p.y));
+    float lit = in_ * tree * (.75 + .5 * wall) * smoothstep(1.3, .1, length(p - vec2(.1, .1))); return (C[1] * (.16 + .18 * smoothstep(-.6, .6, p.y + p.x * .4)) + mix(C[2], C[3], .25 + .3 * lit) * lit * .5) * (.82 + .36 * grain) * (.8 + .4 * wall);
+}`,
+    rays: `
+vec3 look(vec2 p) {
+    vec2 d = p - vec2(.5 * sin(S * 1.7), .74); float r = length(d), a = atan(d.x, -d.y), shaft = 0.;
+    for (int i = 0; i < 3; i++) { float k = float(i); shaft += pow(smoothstep(.3, .8, noise(vec2(a * (3.5 + 5. * k) + S * 3. + k * 7. + T * .03 * (k - 1.), T * .09 + k * 4.))), 1.6) * (1. - .25 * k); }
+    float fog = .35 + 1.3 * pow(fbm(vec3(p * vec2(1.6, 2.4) - vec2(0, T * .02), T * .06 + S), 5), 1.5); return C[0] * .25 + C[1] * exp(-r * 1.3) * .5 * fog + mix(C[2], C[3], exp(-r * 2.6)) * shaft * exp(-r * 2.) * fog * 1.25 + C[3] * exp(-r * r * 14.) * .9;
+}`,
+
+    // solid shapes
+    orbs: `
+vec3 look(vec2 p) {
+    vec3 c = C[0] * .2 + C[1] * .2 * haze(p, 1.5) * smoothstep(-.7, .7, p.x + p.y);
     for (int i = 0; i < 26; i++) {
-        float g = float(i / 13), u = float(i % 13) / 12., x = p.x * 1.05 + g * 2.3 + S;
-        float y = (g - .5) * .34 + .15 * sin(x * 1.7 + T * .22 + u * (.8 + .5 * sin(T * .1 + g))) + .06 * sin(x * 3.7 - T * .17 + u * 2.4 + g) + (u - .5) * .42 * sin(x * .9 + T * .13 + g * 1.7);
-        float d = abs(p.y - y), w = .0012 + .0022 * u * u, shine = .5 + .5 * sin(x * 1.4 - T * .45 + u * 2.6 + g * 2.);
-        c += mix(g < .5 ? C[1] : C[2], g < .5 ? C[2] : C[3], u) * (pow(w / (d + w), 1.5) * (.12 + 1.9 * shine * shine * shine) + exp(-d * 18.) * .018);
+        vec3 r = rnd(i, 3), s = rnd(i, 4); float z = 6.6 - float(i) * .222, size = .2 + .34 * r.z; vec2 at = (mod(r.xy + vec2(.0025, .004 * (s.x + .4)) * T, 1.) - .5) * vec2(2.7, 1.8) * (z * .55 + .5) + .06 * sin(T * .2 + s.xy * 40.), d = p - at * LENS / z; float w = size * LENS / z, coc = .13 * abs(1. / z - 1. / 2.9), k = length(d) / w; if (k > 1. + coc / w) continue;
+        vec3 n = vec3(d / w, 0); n.z = sqrt(max(1. - dot(n.xy, n.xy), 0.)); n = normalize(n + vec3(0, 0, .02)); float key = max(dot(n, normalize(vec3(.65, .6, .35))), 0.), back = max(dot(n, normalize(vec3(-.8, -.35, .1))), 0.), rim = pow(1. - n.z, 3.);
+        vec3 b = C[0] * .15 + mix(C[1], C[2], s.y) * (key * key * .75 + .02) + C[1 + i % 2] * back * back * .5 + C[3] * (pow(max(dot(n, normalize(vec3(.4, .5, .8))), 0.), 40.) * .5 + rim * key * .5); c = mix(c, b * smoothstep(7., 3., z), smoothstep(1. + coc / w, 1. - coc / w, k));
     }
     return c;
 }`,
-    ink: `
+    blocks: `
+float top(vec2 i) { return .3 + .34 * sin(i.x * .55 + T * .23 + S) * cos(i.y * .62 - T * .19) + .24 * h1(ivec3(i, int(S))); }
 vec3 look(vec2 p) {
-    p *= .95; vec2 q = vec2(fbm(p + T * .045 + S, 4), fbm(p + vec2(5.2, 1.3) - T * .04, 4)), r = vec2(fbm(p + 2.6 * q + vec2(1.7, 9.2) + T * .05, 4), fbm(p + 2.6 * q + vec2(8.3, 2.8) - T * .045, 4));
-    float f = fbm(p + 2.9 * r, 5), v = smoothstep(-.42, .48, f); vec3 c = ramp(v * .66) * (.35 + 1.1 * v);
-    return mix(c, C[2] * 1.05, smoothstep(.18, .62, length(q)) * .45) + C[3] * pow(smoothstep(.12, .62, abs(r.x) + f * .35), 3.) * .8;
+    vec3 ro = vec3(T * .05, -2.2, 4.6), rd = normalize(vec3(p.x, p.y + .62, -LENS)); rd.xy = spin(.35 * sin(S * 1.3) + .3) * rd.xy; float t = (ro.z - .95) / -rd.z, d = 0., h = 0.; vec2 i, q; vec3 x = ro;
+    for (int k = 0; k < 64; k++) { x = ro + rd * t; i = floor(x.xy); q = abs(x.xy - i - .5); h = top(i); vec3 b = vec3(q - .4, x.z - h + .05); d = length(max(b, 0.)) + min(max(b.x, max(b.y, b.z)), 0.) - .05; if (d < .004 || x.z < 0.) break; vec2 g = (step(0., rd.xy) + i - x.xy) / rd.xy; t += min(d, min(g.x, g.y) + .01); }
+    float flow = pow(noise(vec3(x.xy * .32 + vec2(T * .1, S), T * .1)), 2.) * 2.6 + .15; vec3 lamp = mix(C[2], C[3], .3 * flow) * flow; if (x.z < .02) return lamp * .9;
+    float face = smoothstep(-.05, -.005, x.z - h), edge = max(q.x, q.y); vec3 c = lamp * exp(-x.z * 4.2) * (1. - face) * 1.3 + C[1] * face * (.1 + .32 * top(i) * noise(vec2(i * .2 - T * .05))) + lamp * smoothstep(.4, .45, edge) * face * .1;
+    return (c + C[0] * .05) * smoothstep(11., 4., t);
 }`,
-    radiance: `
+    frames: `
+float box(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r; }
 vec3 look(vec2 p) {
-    p += vec2(.25 * sin(S * 3.), .52); float r = length(p) * .8; vec2 d = p / max(r, .001);
-    float ray = pow(clamp(.62 + 1.1 * streaks(d, 7., T * .09) + .8 * streaks(d, 19., -T * .12), 0., 1.5), 2.6);
-    return mix(C[0] * .5, C[1], exp(-r * 2.4) * .8) + mix(C[1], C[2], exp(-r * 1.2)) * ray * exp(-r * 1.7) * .95 + C[3] * (exp(-r * r * 60.) * 1.5 + .3 * exp(-r * 5.5));
-}`,
-    eclipse: `
-vec3 look(vec2 p) {
-    p.y -= .02; float r = length(p), k = r - .21, out_ = smoothstep(-.003, .004, k); vec2 d = p / max(r, .001);
-    float s = .5 + .9 * streaks(d, 2.4, T * .06) + .6 * streaks(d, 8., -T * .08) + .35 * streaks(d, 22., T * .1), g = max(k, 0.);
-    vec3 c = C[0] * .3 + stars(p, 34., .15) * .6 + mix(C[2], C[1], smoothstep(0., .4, g)) * exp(-g * (6.5 - 3.6 * clamp(s, 0., 1.4))) * (.35 + .8 * s) + C[3] * exp(-g * 46.) * 1.1;
-    solid = 1. - out_; vec2 b = p - .213 * vec2(cos(S - 1.2), sin(S - 1.2)); return (c + C[3] * (exp(-dot(b, b) * 1400.) * 5. + exp(-length(b) * 18.) * .5)) * out_;
-}`,
-    night: `
-vec3 look(vec2 p) {
-    vec2 q = M * p + vec2(T * .006, 0); float warp = fbm(q * 1.6 + S, 4), band = exp(-pow(q.y + .3 * warp, 2.) * 13.);
-    float gas = smoothstep(-.25, .55, fbm(q * 2.3 + warp * 1.4 + S, 6)), dust = smoothstep(.02, .4, fbm(q * vec2(2.6, 4.) + warp * 2. + 9. + S, 5) + .1 * band);
-    vec3 c = C[0] * .45 + band * (C[1] * (.35 + gas) * 1.3 + C[2] * gas * gas * 1.2 + C[3] * pow(gas, 5.) * .8) * (1. - .75 * dust);
-    return c + mix(vec3(1), C[3], .4) * (stars(q, 9., .12) * 1.8 + stars(q, 21., .14) + stars(q, 48., .12 + .4 * band) * .6);
-}`,
-    horizon: `
-vec3 look(vec2 p) {
-    float x = p.x - .3 * sin(S), y = p.y + .27 + .13 * p.x * p.x, up = max(y, 0.), sun = exp(-x * x * 3.2), haze = .75 + .7 * fbm(vec2(p.x * 1.3 + T * .02, p.y * 9. + S), 4);
-    vec3 sky = C[0] * .3 + C[1] * exp(-up * 3.4) * (.25 + .75 * sun) * haze + C[2] * exp(-up * 9.) * (.2 + sun) * haze + C[3] * (exp(-up * 46.) * (.12 + sun * sun) + exp(-(x * x + y * y) * 160.) * 2.);
-    sky += C[3] * exp(-abs(y) * 150.) * exp(-abs(x) * 2.2) + (stars(p, 30., .2) + stars(p, 54., .25)) * smoothstep(.05, .5, y);
-    solid = fall(-.1, .02, y); vec3 land = C[0] * .1 + mix(C[1], C[2], sun) * sun * exp(min(y, 0.) * 26.) * .5; return mix(land, sky, smoothstep(-.004, .003, y));
-}`,
-    hills: `
-vec3 look(vec2 p) {
-    vec2 s = p - vec2(.35 * sin(S), .31); vec3 sky = mix(C[1] * .55, C[2], exp(-dot(s, s) * 5.) * .8) + C[3] * (fall(.055, .062, length(s)) * 1.3 + .16 * exp(-dot(s, s) * 9.)), c = sky * mix(.5, 1., fall(-.1, .6, p.y));
-    for (int i = 0; i < 6; i++) {
-        float k = float(i), y = p.y - .06 + .095 * k - (.17 + .02 * k) * fbm(vec2(p.x * (.9 + .32 * k) + k * 7.3 + S + T * .006 * (k + 1.), k * 3.), 5);
-        float mist = fall(-.2, -.02, y) * (.7 + .5 * noise(vec2(p.x * 2. - T * .07 + k, p.y * 5. + k)));
-        solid = max(solid, fall(-.003, .003, y)); c = mix(c, mix(sky * .6, C[0] * .22, .35 + .13 * k) + mix(C[1], C[2], .4) * mist * (.5 - .06 * k), fall(-.003, .003, y));
+    p.y += .03; vec3 c = C[0] * .06 + C[1] * exp(-length(p * vec2(.8, 1.6)) * 7.) * .12;
+    for (int i = 0; i < 9; i++) {
+        float z = mod(float(i) * 1.1 - T * .16, 9.9) + 1.35, fade = smoothstep(11.2, 6., z) * smoothstep(1.35, 2.1, z), n = floor((float(i) * 1.1 - T * .16) / 9.9) * 9. + float(i); vec2 q = p * z / LENS, b = vec2(1.62, .86); float s = h1(ivec3(n, 5, S)), px = z / LENS / R.y; vec3 hue = mix(C[1 + int(s * 1.99)], C[2], .4);
+        for (int m = 0; m < 2; m++) {
+            vec2 g = m == 0 ? q : vec2(q.x + .02 * (noise(vec2(q.x * 3., q.y * 9. + z)) - .5), -1.84 - q.y); if (m == 1 && q.y > -.92) break; float d = abs(box(g, b, .07)), a = atan(g.y, g.x), lit = .12 + 1.4 * pow(.5 + .5 * sin(a * (s < .5 ? 1. : 2.) + T * .35 * (s - .5) + s * 40.), 3.), soft = m == 0 ? 0. : .012 + .06 * abs(q.y + .92);
+            c += (mix(hue, C[3], .75) * smoothstep(.016 + px + soft, .008, d) * 2.4 + hue * (.008 / (d + .02 + soft) * exp(-d * 3.)) * 1.1) * lit * fade * (m == 0 ? 1. : .4);
+        }
     }
     return c;
 }`,
-    water: `
+    shards: `
+vec4 cell(vec2 g, float spread) {
+    vec2 i = floor(g), r, v, at; float a = 9., e = 9.;
+    for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { v = i + vec2(x, y); v += .5 + spread * (h2(v) - .5) - g; if (dot(v, v) < a) { a = dot(v, v); r = v; } } at = floor(g + r);
+    for (int y = -2; y < 3; y++) for (int x = -2; x < 3; x++) { v = at + vec2(x, y); v += .5 + spread * (h2(v) - .5) - g; if (dot(v - r, v - r) > 1e-4) e = min(e, dot(.5 * (r + v), normalize(v - r))); }
+    return vec4(at, e, dot(r, vec2(.6, .8)));
+}
 vec3 look(vec2 p) {
-    float down = .5 - p.y, a = (p.x - .15 * sin(S)) / (down + .22), z = .42 / (p.y + .74); vec2 q = vec2(p.x * z * 5., z * 7. + T * .07) + S; q += .5 * vec2(noise(q + T * .13), noise(q + 7. - T * .11));
-    float shaft = pow(clamp(.45 + .8 * noise(vec2(a * 3.4 + T * .06, T * .12 + S)) + .5 * noise(vec2(a * 9. - T * .07, T * .16)), 0., 1.3), 2.2) * exp(-down * 1.9 - a * a * .35);
-    float web = pow(1. - abs(noise(q * 1.5)) * 1.35, 9.) + pow(1. - abs(noise(q * 2.7 + T * .1)) * 1.35, 9.) * .6;
-    return mix(C[1] * .75, C[0] * .5, smoothstep(0., .95, down)) + mix(C[2], C[3], exp(-down * 5.) * .6) * (shaft * 1.05 + web * exp(-down * 6.) * .55) + C[2] * exp(-down * 7.) * .35;
-}`,
-    fire: `
-vec3 look(vec2 p) {
-    float h = p.y + .5; vec2 q = vec2(p.x * 2.5 + S, p.y * 1.35 - T * .42); q.x += .5 * noise(q * vec2(1., .8)) * h + .22 * noise(q * 2.6 + T * .1);
-    float tongue = 1.25 * fbm(q, 5) + .35 * noise(vec2(p.x * 1.3 + S, T * .12)), f = smoothstep(0., .95, .72 + tongue * 1.3 - h * 1.15);
-    return C[0] * .25 + C[1] * exp(-h * 2.6) * .55 + ramp(.25 + f * .85) * f * f * 1.6;
-}`,
-    beams: `
-vec3 look(vec2 p) {
-    vec3 c = C[0] * (.3 + .45 * fall(-.6, .6, p.y)); float haze = .55 + .75 * (fbm(p * 1.5 + vec2(T * .07, -T * .035) + S, 4) + .35);
-    for (int i = 0; i < 7; i++) {
-        float k = float(i) - 3., s = h1(vec2(k, S + 2.)), a = -.13 * k + .26 * sin(T * (.1 + .05 * s) + s * 6.28 + S), cs = cos(a), sn = sin(a);
-        vec2 d = p - vec2(k * .34, .66), q = vec2(cs * d.x + sn * d.y, sn * d.x - cs * d.y); float w = .012 + max(q.y, 0.) * .06, x = q.x * q.x / (w * w);
-        c += mix(C[1], mix(C[2], C[3], .3), s) * step(0., q.y) * (exp(-x) * exp(-q.y * 1.6) + .25 * exp(-x * .1) * exp(-q.y * 2.)) * haze * haze * (.75 + .3 * sin(T * .21 * (1. + s) + s * 20.)) * 1.4 + C[3] * exp(-dot(d, d) * 230.) * 1.6;
-    }
-    return c;
-}`,
-    lights: `
-vec3 look(vec2 p) {
-    vec3 c = mix(C[1] * .5, C[0] * .5, smoothstep(-.5, .4, p.y)) + C[1] * .5 * smoothstep(-.1, .6, fbm(p * 1.1 + T * .03 + S, 3));
-    float low = .35 + .65 * fall(-.4, .35, p.y); return c + (bokeh(p, 2.1, .6, 1.) * .3 + bokeh(p, 3.3, .6, 2.) * .4 + bokeh(p, 5.2, .55, 3.) * .5 + bokeh(p, 8.5, .5, 0.) * .7) * low;
+    vec2 L = vec2(.45 * sin(S), .12), w = p - L; float len = length(w); vec2 g = spin(.5) * p * vec2(3., 4.6) + S; vec4 k = cell(g, .95), f = cell(g * 2.7 + 5. * h2(k.xy), .95); vec2 h = h2(k.xy + 9.), j = h2(f.xy + 3.);
+    float sun = exp(-len * 2.1), flick = pow(.5 + .5 * sin(T * (.35 + .5 * j.x) + j.y * 40.), 3.), tone = pow(j.x, 2.2) * .9 + .12 + .5 * f.w * (j.y - .3), wave = smoothstep(.3, .7, noise(vec3((k.xy) * .4 - T * .08, T * .1 + S)));
+    vec3 hue = h.x < .4 ? C[1] * 1.5 : h.x < .8 ? C[2] : mix(C[2], C[3], .35), c = hue * max(tone, .03) * (.12 + 1.9 * sun + .7 * wave) + mix(hue, C[3], .5) * step(.8, j.y) * flick * (.25 + 1.8 * sun);
+    c += mix(hue, C[3], .4) * smoothstep(.035, .0, f.z) * (.06 + .4 * sun); float lead = smoothstep(.025, .045, k.z); c *= lead; c += hue * smoothstep(.11, .045, k.z) * lead * (.1 + .5 * sun);
+    vec2 q = p, st = (L - p) / 12.; float a = 0.; for (int i = 0; i < 12; i++) { q += st; a += noise(q * 9. + S); } return c + C[0] * .08 + mix(C[2], C[3], .3) * pow(a / 12., 3.) * exp(-len * 2.8) * 1.3;
 }`,
     cross: `
-float box(vec2 p, vec2 b) { p = abs(p) - b; return length(max(p, 0.)) + min(max(p.x, p.y), 0.); }
+float gap(vec2 p) { p.y -= .05; vec2 a = abs(p), b = abs(p - vec2(0, .1)); return min(max(a.x - .018, a.y - .33), max(b.x - .2, b.y - .018)); }
 vec3 look(vec2 p) {
-    float x = .46 * sin(S * 1.9), hill = p.y + .3 + .5 * (p.x - x) * (p.x - x) - .02 * noise(vec2(p.x * 7., S)); vec2 q = p - vec2(x, .0), s = p - vec2(x, .06);
-    float d = min(min(box(q, vec2(.0125, .33)), box(q - vec2(0, .16), vec2(.095, .0125))), hill), r = length(s); vec2 a = s / max(r, .001);
-    float ray = pow(clamp(.6 + streaks(a, 6., T * .08) + .6 * streaks(a, 17., -T * .1), 0., 1.4), 2.4), fog = smoothstep(-.3, .5, fbm(p * vec2(1.4, 3.2) + vec2(T * .04, S), 5));
-    solid = fall(-.0015, .0015, d); vec3 c = C[0] * .5 + C[1] * (exp(-r * 1.6) + fog * .35) + C[2] * (ray * exp(-r * 1.9) * .8 + fog * exp(-r * 3.) * .5) + C[3] * (exp(-r * r * 40.) * .5 + ray * exp(-r * 5.) * .25);
-    return mix(c, C[0] * .12 + C[1] * .12 * exp(-r * 3.), solid);
+    p.x -= .47 * sin(S * .785); float floor_ = step(p.y, -.36), k = floor_ > 0. ? .36 / -p.y : 1.; vec2 w = floor_ > 0. ? vec2(p.x * k, -.72 - p.y) : p, m = floor_ > 0. ? vec2(p.x * k * 2.5, k * 6.) : p * 3.; float tex = fbm(m * 1.6 + S, 6), fine = fbm(m * 13., 3), d = gap(w), breathe = .9 + .1 * sin(T * .3);
+    vec2 seam = abs(fract((p - vec2(0, .08)) * vec2(2.1, 2.7) + .5) - .5); float line = floor_ > 0. ? 1. : smoothstep(.002, .012, min(seam.x / 2.1, seam.y / 2.7)); vec3 wall = (C[1] * .35 + C[2] * .3) * (.45 + .75 * tex) * (.8 + .4 * fine) * mix(.35, 1., line);
+    float near_ = .012 / (max(d, 0.) + .035), spill = exp(-length(w - vec2(0, .1)) * 2.7), rough = floor_ > 0. ? .03 + .12 * (-.36 - p.y) : .0018; vec3 c = C[0] * .06 + wall * (near_ * .8 + spill * .5) * (floor_ > 0. ? .6 : 1.);
+    c += C[3] * smoothstep(rough, -rough, d) * (floor_ > 0. ? .5 * smoothstep(.3, .6, tex) + .2 : 9.) * breathe; vec2 q = p, st = (vec2(0, .14) - p) / 26.; q += st * h1(ivec3(gl_FragCoord.xy, 1)); float a = 0., f = 1.;
+    for (int i = 0; i < 26; i++) { a += smoothstep(.006, -.006, gap(q)) * f; f *= .965; q += st; } float dust = .4 + 1.1 * haze(p + vec2(T * .012, 0), 3.5); return c + mix(C[2], C[3], .3) * a * .03 * dust * breathe * exp(-length(p) * .9);
 }`,
-    glass: `
+
+    // nature
+    heavens: `
 vec3 look(vec2 p) {
-    vec2 g = p * 4.6 + S; vec4 k = cells(g, .42, T * .08);
-    float s = h1(floor(k.xy) + 3.), sun = smoothstep(-.35, .5, noise(k.xy * .45 + vec2(T * .12, -T * .07))), lead = smoothstep(.03, .1, k.w - k.z);
-    vec3 c = s < .3 ? C[1] : s < .72 ? C[2] : s < .88 ? C[3] * .8 : mix(C[1], C[3], .4); return c * lead * (.1 + 1.05 * sun * sun) * (1. + .5 * fbm(g * 3., 3)) * (1.1 - .35 * k.z) + C[2] * (1. - lead) * .03;
-}`,
-    wash: `
-vec3 look(vec2 p) {
-    p += .35 * vec2(noise(p * 1.2 + T * .05 + S), noise(p * 1.2 - T * .06 + 5.)); vec3 c = C[0];
-    for (int i = 0; i < 6; i++) { float k = float(i); vec2 d = p - vec2(.7 * sin(T * .06 * (1. + .23 * k) + k * 2.1 + S), .4 * cos(T * .05 * (1. + .31 * k) + k * 1.3 + S)); c = mix(c, (i % 3 == 2 ? mix(C[2], C[3], .1) : C[i % 3 * 2]) * (.5 + .1 * k), exp(-dot(d, d) * (5. + float(i % 3) * 4.)) * .85); }
-    return c;
-}`,
-    sea: `
-vec3 look(vec2 p) {
-    float up = max(p.y - .1, 0.); vec3 c = C[0] * .4 + C[1] * exp(-abs(p.y - .1) * 9.) * .5 + stars(p, 30., .2) * smoothstep(.1, .5, p.y);
-    for (int i = 0; i < 40; i++) {
-        float z = 1. + float(i) * .16 + float(i * i) * .006, x = (floor(p.x * z / .085 + S) + .5 - S) * .085;
-        float w = sin(x * 1.5 + T * .45 + z * .9) * .55 + sin(x * 2.9 - T * .33 + z * 1.9 + S) * .3 + noise(vec2(x, z - T * .2)) * .6, s = .0021 + .0028 / z;
-        vec2 d = p - vec2(x / z, .1 - (.62 - w * .1) / z); c += mix(C[1], mix(C[2], C[3], smoothstep(.2, .9, w)), smoothstep(-.8, .4, w)) * exp(-dot(d, d) / (s * s)) * (.25 + 1.2 * smoothstep(-.6, 1., w));
+    vec3 rd = normalize(vec3(p, LENS)), c = vec3(0); rd.xy = spin(.6 + .3 * sin(S) + T * .003) * rd.xy; float left = 1., t = .5 + .09 * h1(ivec3(gl_FragCoord.xy, 5));
+    for (int i = 0; i < 24; i++) {
+        vec3 q = rd * t * 1.5 + vec3(T * .01, S, T * .015), w = q + 1.1 * (vec3(noise(q * 1.1), noise(q.yzx * 1.1 + 5.), noise(q.zxy * 1.3)) - .5); float mid = rd.y * 3.2 + 1.2 * (noise(q * .7) - .5), band = exp(-mid * mid), f = fbm(w * 1.9, 6), g = smoothstep(.46, .82, f + .1 * band) * band, dark = smoothstep(.5, .66, fbm(w.zxy * 2.6 + 9., 5)) * band;
+        c += left * g * (mix(C[1], C[2], smoothstep(.1, .5, g)) * .05 + C[3] * g * g * g * .05); left *= 1. - dark * .3; t += .09;
     }
-    return c;
+    return C[0] * .15 + C[1] * .02 + c;
 }`,
-    // shapes on pure black
-    edge: `
+    clouds: `
+float dens(vec3 q, int n) { float top = -.42 + .5 * noise(vec3(q.x * .5 + S, 0, q.z * .5 + T * .02)); return q.y > top + .45 ? 0. : clamp((fbm(q * 1.35 + vec3(S, -T * .02, T * .03), n) - .3 + (top - q.y) * 1.1) * 5., 0., 1.); }
 vec3 look(vec2 p) {
-    p *= Z; solid = .8; vec2 b = vec2(R.x / R.y, 1) * .5 - .1, q = abs(p) - b; float d = abs(length(max(q, 0.)) + min(max(q.x, q.y), 0.) - .07), a = atan(p.y, p.x * .6); vec3 c = vec3(0);
-    q = p / (b + .07); q *= q; q *= q; float soft = exp(-max(1. - pow(dot(q, q), .125), 0.) * 8. / Z);
-    for (int i = 0; i < 6; i++) {
-        float k = float(i), way = i % 2 == 0 ? 1. : -1., m = pow(.5 + .5 * sin(a + way * T * (.16 + .03 * k) + k * 2.2 + S), 4.), mist = .6 + 1.1 * noise(p * 2.6 + vec2(T * .12 * way, k * 5. + S));
-        c += C[1 + i % 3] * m * (exp(-d * 130. / Z) * 2. + soft * soft * .5 * mist);
+    vec3 rd = normalize(vec3(p.x, p.y + .04, LENS)), sun = normalize(vec3(step(.5, fract(S * .5)) - .5, .17, 1)), ro = vec3(T * .02, .42, T * .07); float m = max(dot(rd, sun), 0.), left = 1., t = max(.6, rd.y > 0. ? .6 : .25 / (.02 - rd.y)) + .1 * h1(ivec3(gl_FragCoord.xy, 3));
+    float wisp = smoothstep(.45, .9, fbm(vec3(rd.x * 2.2 / (abs(rd.y) + .3), .9 / (abs(rd.y) + .16), S), 6)); vec3 far = mix(C[1] * .55 + C[2] * .12, C[0] * .8, smoothstep(0., .42, rd.y)) + C[2] * (exp(-abs(rd.y - .02) * 9.) * .25 + pow(m, 10.) * .4) + C[2] * wisp * (.05 + .4 * pow(m, 5.)) + C[3] * (pow(m, 60.) * .3 + pow(m, 900.) * 1.2), c = vec3(0);
+    for (int i = 0; i < 52 && left > .03 && t < 14.; i++) {
+        vec3 q = ro + rd * t; float d = dens(q, 5); if (d > .01) { float sh = dens(q + sun * .1, 4) + dens(q + sun * .3, 3) + dens(q + vec3(0, .3, .25), 2) * .8, lit = exp(-sh * 1.1), a = 1. - exp(-d * (.6 + t * .12)); vec3 s = C[0] * .35 + C[1] * .16 * smoothstep(-1., .2, q.y) + mix(C[2], C[3], lit * .8) * lit * (.35 + 1.6 * pow(m, 6.)); c += left * a * mix(s, far * .8, 1. - exp(-t * .11)); left *= 1. - a; } t += .05 + t * .035;
     }
-    return c;
+    return c + far * left;
 }`,
-    halo: `
+    ocean: `
+float sea(vec2 p, int n) { float h = 0., a = .5, w = 1.; vec2 d = vec2(.8, .6); for (int i = 0; i < n; i++) { float x = dot(p, d) * w + T * .55 * sqrt(w) + float(i) * 1.7 + noise(p * w * .35 + S) * 3.; h += a * exp(sin(x) - 1.); a *= .62; w *= 1.62; d = spin(1.9) * d; } return h * .3; }
+vec3 sky(vec3 r) { vec3 s = normalize(vec3(.3 * sin(S), .13, 1)); float m = max(dot(r, s), 0.), y = max(r.y, 0.), cl = smoothstep(.4, .8, fbm(vec3(r.x * 3. / (y + .25), 1. / (y + .16) * 1.6, S + T * .015), 5)); vec3 c = mix(C[1] * .75, C[0] * .6, smoothstep(0., .45, y)) + C[2] * (exp(-y * 9.) * .35 * (.3 + pow(m, 5.)) + pow(m, 26.) * .22); return mix(c, C[0] * .5 + C[2] * pow(m, 7.) * .7, cl * .75) + C[3] * (smoothstep(.99955, .99972, m) * 2. + pow(m, 260.) * .16) * (1. - .6 * cl); }
 vec3 look(vec2 p) {
-    solid = .75; float r = length(p), a = atan(p.y, p.x); vec2 d = p / max(r, .001); vec3 c = vec3(0);
-    for (int i = 0; i < 9; i++) {
-        float k = float(i), way = i % 2 == 0 ? 1. : -1., e = abs(r - .33 - .15 * streaks(d, .8 + .16 * k, way * T * .09 + k * 3.1)), lit = .5 + .5 * sin(a * way + T * .2 + k * 1.3 + S);
-        vec3 hue = mix(C[1], C[2], .5 + .5 * sin(a + T * .11 + k * .5)); c += mix(hue, C[3], lit * lit * .5) * (pow(.0016 / (e + .0016), 1.3) * (.1 + 1.5 * lit * lit) + exp(-e * 34.) * .05 * lit);
-    }
-    return c;
+    vec3 rd = normalize(vec3(p.x, p.y - .06, LENS)), ro = vec3(0, 1.05, T * .12); if (rd.y > -.004) return sky(rd); float t = (ro.y - .3) / -rd.y, d;
+    for (int i = 0; i < 14; i++) { vec3 q = ro + rd * t; d = q.y - sea(q.xz, 5); t += d * .8 / max(-rd.y, .12) * .55; } vec3 q = ro + rd * t; float e = .002 + .0016 * t, h = sea(q.xz, 9), flat_ = exp(-t * .035);
+    vec3 n = normalize(vec3((h - sea(q.xz + vec2(e, 0), 9)) * flat_, e, (h - sea(q.xz + vec2(0, e), 9)) * flat_)), r = reflect(rd, n); r.y = abs(r.y); float f = .03 + .97 * pow(1. - max(dot(n, -rd), 0.), 5.);
+    return mix(mix(C[0] * .25 + C[1] * .22 * smoothstep(.0, .35, h), sky(r), f), sky(normalize(vec3(rd.x, .01, rd.z))), 1. - exp(-t * .018));
 }`,
-    panels: `
-vec3 look(vec2 p) {
-    solid = .8; vec3 c = vec3(0);
-    for (int i = 0; i < 9; i++) {
-        float k = float(i), t = T * .07 + k * .698 + S, z = cos(t), x = p.x + p.y * .3 - .78 * sin(t), w = .36 * z, u = clamp(x / (abs(w) + .001) * sign(w) + .5, 0., 1.);
-        float in_ = smoothstep(0., .004, .5 * abs(w) - abs(x)), tall = fall(.3 + .1 * z, .52 + .1 * z, abs(p.y));
-        c += mix(C[1 + i % 3], C[1 + (i + 1) % 3], u) * in_ * tall * (.04 + .6 * u * u * u + exp(-(1. - u) * abs(w) * 200.) * .5) * (.55 + .45 * z);
-    }
-    return c;
-}`,
-    drops: `
-vec3 look(vec2 p) {
-    float f = 0., sum = 0.; vec2 slope = vec2(0); vec3 hue = vec3(0);
-    for (int i = 0; i < 10; i++) {
-        float k = float(i), s = h1(vec2(k, S)); vec2 d = p - vec2(.8 * sin(T * (.07 + .05 * s) + k * 2.4 + S), .4 * cos(T * (.06 + .06 * s) + k * 1.7)); float size = .004 + .014 * s, m = size / (dot(d, d) + .0004);
-        f += m; sum += m * m; slope += m * m * d / sqrt(size); hue += C[1 + i % 3] * m * m;
-    }
-    solid = .7; hue /= max(max(hue.r, max(hue.g, hue.b)), .001); float in_ = smoothstep(1., 1.03, f), side = clamp(.42 + .55 * dot(slope / sum, vec2(-.5, .866)), 0., 1.), rim = 1. / max(f, 1.);
-    return hue * in_ * (side * side * .8 + pow(rim, 9.) * (.15 + side));
-}`,
-    threads: `
-vec3 look(vec2 p) {
-    solid = .75; vec2 q = M * p * vec2(1, 1.25) + S; q = vec2(q.x * .55, q.y * 1.9) + .55 * vec2(0, noise(q * 1.1 + T * .05)); vec3 c = vec3(0); float open = smoothstep(-.05, .45, noise(p * 1.2 + vec2(T * .05, S * 2.)) + .12);
-    for (int i = 0; i < 5; i++) {
-        float k = float(i), n = abs(noise(q * (1. + .12 * k) + vec2(T * .05 + k * .16, k * .11 - T * .03)));
-        c += mix(C[1 + i % 2], C[3], open * .5) * (pow(.0028 / (n + .0028), 1.25) * 1.3 + exp(-n * 24.) * .03) * (.05 + open);
-    }
-    return c;
-}`,
-    dots: `
-vec3 look(vec2 p) {
-    solid = .7; vec2 g = p * 27., at = (floor(g) + .5) / 27.; float n = noise(at * 1.5 + vec2(T * .09, S)) + .55 * noise(at * 2.6 - vec2(T * .07, S)) + .1, size = .04 + .4 * smoothstep(-.05, .6, n), hue = .5 + 1.3 * noise(at * .9 + vec2(S, T * .06));
-    return mix(mix(C[1], C[2], smoothstep(.2, .6, hue)), C[3], smoothstep(.6, 1.05, hue)) * fall(size - .05, size + .02, length(fract(g) - .5)) * (.05 + 1.1 * smoothstep(-.05, .55, n));
-}`,
+
     // from an image or video
     natural: `
 vec3 look(vec2 p) {
-    float a = T * .11 + S; vec2 q = p / (1.17 + .06 * sin(a * .7)) + vec2(.035 * sin(a), .02 * cos(a * .8)) + .014 * vec2(noise(p * 1.6 + T * .08), noise(p * 1.6 - T * .07 + 9.));
-    vec3 c = photo(q, 0.) * .6; float ray = pow(clamp(.5 + noise(vec2((p.x + p.y * .5) * 1.3 - T * .06, S)) + .3 * noise(vec2((p.x + p.y * .4) * 5. + T * .05, S)), 0., 1.), 3.);
+    float a = T * .11 + S; vec2 q = p / (1.17 + .06 * sin(a * .7)) + vec2(.035 * sin(a), .02 * cos(a * .8)) + .014 * vec2(wave(p * 1.6 + T * .08), wave(p * 1.6 - T * .07 + 9.));
+    vec3 c = photo(q, 0.) * .6; float ray = pow(clamp(.5 + wave(vec2((p.x + p.y * .5) * 1.3 - T * .06, S)) + .3 * wave(vec2((p.x + p.y * .4) * 5. + T * .05, S)), 0., 1.), 3.);
     return c + mix(C[2], C[3], .4) * ray * (.06 + c) * .7;
 }`,
     liquid: `
@@ -255,38 +352,32 @@ vec3 look(vec2 p) {
 }`,
     soft: `
 vec3 look(vec2 p) {
-    vec2 q = p / 1.3 + .16 * vec2(noise(p * 1.1 + T * .07 + S), noise(p * 1.1 - T * .06 + 5.)); vec3 c = vec3(0);
+    vec2 q = p / 1.3 + .16 * vec2(wave(p * 1.1 + T * .07 + S), wave(p * 1.1 - T * .06 + 5.)); vec3 c = vec3(0);
     for (float i = 0.; i < 12.; i++) c += photo(q + .03 * sqrt(i + .5) * vec2(cos(i * 2.4), sin(i * 2.4)), 5.); c /= 12.;
-    return max(mix(vec3(dot(c, vec3(.3, .6, .1))), c, 1.35), 0.) * (.62 + .35 * noise(p * .9 - T * .06 + S));
+    return max(mix(vec3(dot(c, vec3(.3, .6, .1))), c, 1.35), 0.) * (.62 + .35 * wave(p * .9 - T * .06 + S));
 }`,
     duotone: `
 vec3 look(vec2 p) {
-    float a = T * .09 + S; vec2 q = p / 1.14 + vec2(.035 * sin(a), .02 * cos(a * .8)); float l = pow(dot(photo(q, 0.), vec3(.21, .72, .07)), .5), wave = noise(p * .9 + vec2(T * .1, -T * .06) + S);
-    return ramp(l * 1.05 + wave * .22 - .02) * (.16 + l * .95) * (1. + .5 * wave);
+    float a = T * .09 + S; vec2 q = p / 1.14 + vec2(.035 * sin(a), .02 * cos(a * .8)); float l = pow(dot(photo(q, 0.), vec3(.21, .72, .07)), .5), v = wave(p * .9 + vec2(T * .1, -T * .06) + S);
+    return ramp(l * 1.05 + v * .22 - .02) * (.16 + l * .95) * (1. + .5 * v);
 }`,
     mosaic: `
+// the center of the closest cell, and the distance to the two closest
+vec4 cells(vec2 g, float move, float t) {
+    vec2 i = floor(g), at = vec2(0), v; float a = 9., b = 9.;
+    for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { v = i + vec2(x, y); v += .5 + move * sin(h2(v) * 6.28 + t); float d = distance(g, v); if (d < a) { b = a; a = d; at = v; } else b = min(b, d); }
+    return vec4(at, a, b);
+}
 vec3 look(vec2 p) {
     vec4 k = cells(p * 11. + S, .4, T * .1);
-    return photo((k.xy - S) / 12., 4.) * smoothstep(.02, .1, k.w - k.z) * (.7 + .8 * noise(k.xy * .3 + vec2(T * .14, -T * .08))) * (1.1 - .3 * k.z);
+    return photo((k.xy - S) / 12., 4.) * smoothstep(.02, .1, k.w - k.z) * (.7 + .8 * wave(k.xy * .3 + vec2(T * .14, -T * .08))) * (1.1 - .3 * k.z);
 }`
 }
 
 const SCENE_END = `
-vec3 air(vec2 p) {
-    vec3 c = vec3(0);
-    if (A == 0) return c;
-    if (A == 4) return (bokeh(p, 2.2, .4, 1.) + bokeh(p, 3.4, .4, 2.) + bokeh(p, 5., .4, 0.)) * .2;
-    for (int i = 0; i < 5; i++) {
-        float k = float(i), z = A == 2 ? 4. + k * 2.2 : 5. + k * 3.; vec2 v = A == 2 ? vec2(.03 * sin(T * .3 + k), -.08 - .012 * k) : A == 3 ? vec2(.03 * sin(T * .2 + k * 2.), .06 + .01 * k) : vec2(.01, -.007);
-        vec2 g = p * z + v * T * z + k * 13.7 + S, id = floor(g); float s = h1(id * 1.7 + k * 3. + S), t = .5 + .5 * sin(T * (.5 + s) + s * 60.);
-        vec2 d = fract(g) - .5 - (h2(id + k * 7.) - .5) * .5 - .08 * vec2(sin(T * .4 + s * 40.), cos(T * .33 + s * 30.)); float r = A == 2 ? .007 + .015 * s * s : A == 3 ? .025 + .045 * s * s : .009 + .016 * s * s, b = exp(-dot(d, d) / (r * r)) * step(A == 3 ? .55 : A == 2 ? .72 : .6, s);
-        c += A == 2 ? mix(C[3], C[2], .5) * b * 3.2 * t : A == 3 ? mix(vec3(1), C[3], .35) * b * .7 : C[3] * b * 2. * t * t * t;
-    }
-    return c;
-}
-void main() { vec2 p = (uv - .5) * vec2(R.x / R.y, 1); vec3 c = max(look(p / Z), 0.); o = vec4(c + air(p), solid); }`
+void main() { o = vec4(max(look((uv - .5) * vec2(R.x / R.y, 1) / Z), 0.), 1); }`
 
-const BLUR_DOWN = `
+const BLUR_DOWN = `in vec2 uv; out vec4 o;
 uniform sampler2D X; uniform bool F;
 vec3 t(float x, float y) { return texture(X, uv + vec2(x, y) / R).rgb; }
 void main() {
@@ -295,23 +386,23 @@ void main() {
     o = vec4(c, 1);
 }`
 
-const BLUR_UP = `
+const BLUR_UP = `in vec2 uv; out vec4 o;
 uniform sampler2D X;
 void main() { vec3 c = vec3(0); for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) c += texture(X, uv + vec2(x, y) / R).rgb * float((2 - abs(x)) * (2 - abs(y))); o = vec4(c / 16., 1); }`
 
-const GRADE = `
-uniform sampler2D X, B; uniform float glow, light, safe, tint;
+const GRADE = `in vec2 uv; out vec4 o;
+uniform sampler2D X, B; uniform float glow, light, safe;
+vec3 film(vec3 c) { return clamp(c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14), 0., 1.); }
 void main() {
-    vec2 v = uv - .5; vec4 x = texture(X, uv); vec3 b = texture(B, uv).rgb, c = (x.rgb + b * glow * (1. - .85 * x.a)) * light * (1. - .55 * smoothstep(.2, .9, dot(v, v) * 2.4));
-    c /= 1. + safe * light * dot(b, vec3(.3)) * (1. - smoothstep(.3, .9, length(v * vec2(1.1, 1.6)))); c = clamp(c * (2.51 * c + .09) / (c * (2.43 * c + .59) + .14), 0., 1.);
-    // readable text: always at least 4.5:1 contrast with white in the middle
-    vec2 z = v / vec2(.45, .25); z *= z; float cap = mix(.175, .36, smoothstep(1., 1.95, pow(dot(z, z), .25))); const vec3 Y = vec3(.2126, .7152, .0722); float l = dot(c, Y);
-    vec3 held = mix(c / max(l, 1e-4), C[2] / max(dot(C[2], Y), 1e-3), tint * smoothstep(.04, .9, l)) * cap * (1. - exp(-2.2 * pow(l, .8))) * 1.12;
-    held = mix(vec3(dot(held, Y)), held, 1.08); c = clamp(mix(c, held, safe), 0., 1.);
-    c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1. / 2.4)) - .055, step(.0031308, c)); o = vec4(c + (h1(gl_FragCoord.xy + fract(T) * 91.) - .5) * .007 * min(1., 40. * dot(c, vec3(1))), 1); // grain hides banding, but black stays black
+    vec2 v = uv - .5, s = v * dot(v, v) * .008; vec3 b = texture(B, uv).rgb, c = vec3(texture(X, uv + s).r, texture(X, uv).g, texture(X, uv - s).b);
+    c = (c + b * glow) * light * (1. - .55 * smoothstep(.15, .95, dot(v, v) * 2.2));
+    // readable text: hold back large bright areas in the middle (in the background color, so they don't turn gray), but keep small highlights
+    const vec3 Y = vec3(.21, .72, .07); float around = light * dot(b, vec3(.3)); c = film(c / (1. + safe * around * .3)); float l = dot(c, Y), hold = safe * smoothstep(.05, .35, around) * (1. - smoothstep(.17, .5, length(v * vec2(1.1, 1.2))));
+    c = mix(c, c * mix(vec3(1), C[2] / max(dot(C[2], Y), .01), .4 * l * min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), .01)) * (1. - exp(-l * 2.6)) * .38 / max(l, .001), hold * smoothstep(.1, .35, l));
+    c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1. / 2.4)) - .055, step(.0031308, c)); o = vec4(c + (h1(ivec3(gl_FragCoord.xy, int(T * 30.))) - .5) * (.008 + .03 * sqrt(c)), 1); // film grain
 }`
 
-const VERTEX = `#version 300 es
+const VERTEX = `
 out vec2 uv; void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = p; gl_Position = vec4(p * 2. - 1., 0, 1); }`
 
 export const photoLooks = ["natural", "liquid", "soft", "duotone", "mosaic"]
@@ -339,7 +430,7 @@ export const motionPalettes: Record<string, string[]> = {
     flame: ["#000000", "#d8246c", "#ff6d22", "#ffd76e"]
 }
 
-export function createMotionItem(look = "glory", palette = "gold", air = "none", values: Partial<MotionItem> = {}): MotionItem {
+export function createMotionItem(look = "glitter", palette = "gold", air = "none", values: Partial<MotionItem> = {}): MotionItem {
     return {
         type: "motion",
         look,
@@ -390,16 +481,25 @@ function createEngine() {
         return { texture, frame, width, height }
     })
 
+    // reading random values from a texture is a lot faster than calculating them
+    const random = new Uint8Array(64 ** 3)
+    random.forEach((_, i) => (random[i] = Math.abs(Math.sin(i * 12.9898 + 4.1) * 43758.5453 * 256) % 256))
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_3D, gl.createTexture())
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 64, 64, 64, 0, gl.RED, gl.UNSIGNED_BYTE, random)
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.activeTexture(gl.TEXTURE0)
+
     return { gl, targets, programs: {} as Record<string, WebGLProgram> }
 }
 
-function useProgram(id: string, source: string) {
+function useProgram(id: string, fragment: string, vertex = VERTEX) {
     const { gl, programs } = engine!
     if (!programs[id]) {
         const program = (programs[id] = gl.createProgram()!)
-        ;[VERTEX, COMMON + source].forEach((code, i) => {
+        ;[vertex, fragment].forEach((code, i) => {
             const shader = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER)!
-            gl.shaderSource(shader, code)
+            gl.shaderSource(shader, COMMON + code)
             gl.compileShader(shader)
             gl.attachShader(program, shader)
         })
@@ -505,7 +605,7 @@ export function drawMotionBackground(ctx: CanvasRenderingContext2D, item: Motion
     }
 
     const { gl } = engine
-    let look = LOOKS[item.look] ? item.look : "glory"
+    let look = LOOKS[item.look] ? item.look : "glow"
     waiting.delete(ctx)
     if (photoLooks.includes(look)) {
         const source = usePhoto(gl, item.media || "", item.speed)
@@ -517,28 +617,51 @@ export function drawMotionBackground(ctx: CanvasRenderingContext2D, item: Motion
             })
             return
         }
-        if (!source) look = "wash"
+        if (!source) look = "glow"
     }
 
-    const isPhoto = photoLooks.includes(look)
-    const targets = engine.targets.slice(isPhoto && look !== "soft" ? 0 : 1)
+    const particles = [look, item.air].filter((id) => POINTS[id])
+    const isSharp = photoLooks.includes(look) && look !== "soft"
+    const targets = engine.targets.slice(isSharp || particles.length ? 0 : 1)
     const colors = item.colors.flatMap((color) => Object.values(hexToRgb(color)).map((value) => Math.pow(value / 255, 2.2)))
-    const draw = (target?: (typeof targets)[0]) => {
+    const bind = (target?: (typeof targets)[0]) => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, target?.frame || null)
         gl.viewport(0, 0, target?.width || WIDTH, target?.height || HEIGHT)
+    }
+    const draw = (target?: (typeof targets)[0]) => {
+        bind(target)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
     }
+    const use = (id: string, target: (typeof targets)[0], fragment: string, vertex?: string) => {
+        const uniform = useProgram(id, fragment, vertex)
+        gl.uniform2f(uniform("R"), target.width, target.height)
+        gl.uniform1f(uniform("T"), time)
+        gl.uniform1f(uniform("S"), item.seed)
+        gl.uniform1f(uniform("Z"), item.size)
+        gl.uniform3fv(uniform("C"), colors)
+        gl.uniform1i(uniform("N"), 2)
+        return uniform
+    }
 
-    let u = useProgram(look, LOOKS[look] + SCENE_END)
-    gl.uniform2f(u("R"), targets[0].width, targets[0].height)
-    gl.uniform1f(u("T"), time)
-    gl.uniform1f(u("S"), item.seed)
-    gl.uniform1f(u("Z"), item.size)
-    gl.uniform3fv(u("C"), colors)
-    gl.uniform1i(u("A"), motionAir.indexOf(item.air))
-    draw(targets[0])
+    const scene = isSharp ? targets[0] : engine.targets[1]
+    use(look, scene, SCENE + LOOKS[look] + SCENE_END)
+    draw(scene)
 
-    u = useProgram("down", BLUR_DOWN)
+    if (scene !== targets[0]) {
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targets[0].frame)
+        gl.blitFramebuffer(0, 0, scene.width, scene.height, 0, 0, WIDTH, HEIGHT, gl.COLOR_BUFFER_BIT, gl.LINEAR)
+    }
+
+    gl.blendFunc(gl.ONE, gl.ONE)
+    gl.enable(gl.BLEND)
+    bind(targets[0])
+    particles.forEach((id) => {
+        use(id + "_points", targets[0], POINTS_FRAGMENT, POINTS_VERTEX + POINTS[id].code + POINTS_VERTEX_END)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, POINTS[id].count)
+    })
+    gl.disable(gl.BLEND)
+
+    let u = useProgram("down", BLUR_DOWN)
     for (let i = 1; i < targets.length; i++) {
         gl.bindTexture(gl.TEXTURE_2D, targets[i - 1].texture)
         gl.uniform2f(u("R"), targets[i - 1].width, targets[i - 1].height)
@@ -548,7 +671,6 @@ export function drawMotionBackground(ctx: CanvasRenderingContext2D, item: Motion
 
     u = useProgram("up", BLUR_UP)
     gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE, gl.ONE)
     for (let i = targets.length - 1; i > 1; i--) {
         gl.bindTexture(gl.TEXTURE_2D, targets[i].texture)
         gl.uniform2f(u("R"), targets[i].width, targets[i].height)
@@ -564,9 +686,8 @@ export function drawMotionBackground(ctx: CanvasRenderingContext2D, item: Motion
     gl.uniform1i(u("B"), 1)
     gl.uniform1f(u("T"), time)
     gl.uniform3fv(u("C"), colors)
-    gl.uniform1f(u("glow"), item.glow * 0.55)
+    gl.uniform1f(u("glow"), item.glow * 0.2)
     gl.uniform1f(u("light"), 0.3 + item.brightness * 1.5)
-    gl.uniform1f(u("tint"), isPhoto && look !== "duotone" ? 0.25 : 0.6)
     gl.uniform1f(u("safe"), item.readable ? 1 : 0)
     draw()
 

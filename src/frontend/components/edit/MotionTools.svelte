@@ -54,7 +54,7 @@
 
     $: isPhoto = photoLooks.includes(item.look)
     function setMedia(media: string) {
-        change({ media, look: isPhoto === !!media ? item.look : media ? "natural" : "glory" })
+        change({ media, look: isPhoto === !!media ? item.look : media ? "natural" : "glow" })
     }
 
     const pick = (list: any[]) => list[Math.floor(Math.random() * list.length)]

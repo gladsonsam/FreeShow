@@ -198,34 +198,46 @@ function getDefaultEffects() {
     }
 
     // MOTION BACKGROUNDS
-    const motion = [
-        ["Glory", "glory", "gold", "dust"],
-        ["Royal silk", "silk", "royal"],
-        ["Northern lights", "aurora", "spring"],
-        ["Harbor ribbons", "ribbons", "harbor"],
-        ["Deep ink", "ink", "ocean"],
-        ["Radiance", "radiance", "ember", "dust"],
-        ["Eclipse", "eclipse", "gold"],
-        ["Heavens", "night", "advent"],
-        ["First light", "horizon", "dawn"],
-        ["Misty hills", "hills", "dawn"],
-        ["Deep calls", "water", "midnight", "dust"],
-        ["Refiner's fire", "fire", "ember", "embers"],
-        ["Stage beams", "beams", "midnight", "dust"],
+    const motion: [string, string, string, number?][] = [
+        ["Golden dust", "glitter", "gold"],
+        ["Silent night", "glitter", "ice"],
+        ["Light trails", "trails", "harbor", 5],
+        ["Fire trails", "trails", "flame", 5],
+        ["Fountain of light", "fibers", "sunset"],
+        ["Shimmer", "wave", "gold", 6],
+        ["Night tide", "wave", "midnight"],
+        ["Crown of light", "halo", "gold", 5],
+        ["Lightspeed", "journey", "royal"],
+        ["Celebration", "confetti", "prism"],
+        ["Falling light", "rain", "ice"],
         ["Candlelight", "lights", "gold"],
-        ["Old rugged cross", "cross", "dawn", "dust"],
-        ["Stained glass", "glass", "advent"],
-        ["Soft wash", "wash", "rose"],
-        ["Sea of light", "sea", "harbor"],
-        ["Edge glow", "edge", "prism"],
-        ["Halo", "halo", "sunset"],
-        ["Glass panels", "panels", "prism"],
-        ["Drops", "drops", "sunset"],
-        ["Threads of light", "threads", "ice"],
-        ["Dot wave", "dots", "lagoon"]
+        ["City at night", "lights", "prism", 3],
+        ["Afterglow", "glow", "flame"],
+        ["Blue hour", "glow", "ice", 7],
+        ["Royal silk", "silk", "royal"],
+        ["Scarlet silk", "silk", "rose", 4],
+        ["Liquid chrome", "chrome", "white"],
+        ["Ribbed glass", "fluted", "sunset"],
+        ["Lagoon glass", "fluted", "lagoon", 5],
+        ["Morning window", "shadows", "candle"],
+        ["Light from above", "rays", "gold"],
+        ["Deep calls", "rays", "midnight", 5],
+        ["Floating spheres", "orbs", "prism"],
+        ["Molten blocks", "blocks", "flame"],
+        ["Neon blocks", "blocks", "prism", 3],
+        ["Neon hall", "frames", "prism"],
+        ["Stained glass", "shards", "advent"],
+        ["Warm stained glass", "shards", "flame", 7],
+        ["The cross", "cross", "gold"],
+        ["Midnight cross", "cross", "midnight"],
+        ["Heavens", "heavens", "royal"],
+        ["Above the clouds", "clouds", "dawn"],
+        ["Clear morning", "clouds", "harbor", 3],
+        ["Moonlit sea", "ocean", "midnight"],
+        ["Golden sea", "ocean", "gold"]
     ]
-    motion.forEach(([name, look, palette, air]) => {
-        a["motion_" + look] = { name, isDefault: true, placeUnderSlide: true, color: null, style: "", background: "", items: [createMotionItem(look, palette, air)] }
+    motion.forEach(([name, look, palette, seed = 2]) => {
+        a[`motion_${look}_${palette}`] = { name, isDefault: true, placeUnderSlide: true, color: null, style: "", background: "", items: [createMotionItem(look, palette, look === "rays" ? "dust" : "none", { seed })] }
     })
 
     // MESH GRADIENT PRESETS
