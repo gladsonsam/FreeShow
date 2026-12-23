@@ -28,6 +28,11 @@ import type { SaveData, SaveListSyncedSettings } from "./../Save"
 export const MAIN = "MAIN"
 
 export enum Main {
+    TRAINING_STATUS = "TRAINING_STATUS",
+    TRAINING_CONFIG = "TRAINING_CONFIG",
+    TRAINING_OUTPUT = "TRAINING_OUTPUT",
+    TRAINING_EVENT = "TRAINING_EVENT",
+    TRAINING_OPEN_FOLDER = "TRAINING_OPEN_FOLDER",
     // DEV
     LOG = "LOG",
     IS_DEV = "IS_DEV",
@@ -211,6 +216,9 @@ export enum Main {
 }
 
 export interface MainSendPayloads {
+    [Main.TRAINING_CONFIG]: Partial<import("../Training").TrainingConfig> & { obsPassword?: string }
+    [Main.TRAINING_OUTPUT]: import("../Training").TrainingOutputEvent
+    [Main.TRAINING_EVENT]: { type: string; data: Record<string, unknown> }
     // DEV
     [Main.LOG]: any
     /////
@@ -326,6 +334,7 @@ export interface MainSendPayloads {
     // AI
     [Main.AI_GET_MODELS]: { providerId: AIProviderId }
     [Main.AI_LISTEN_START]: { engine: string; engineOptions: SttEngineOptions }
+    [Main.AI_LISTEN_STOP]: { discard?: boolean } | undefined
     [Main.AI_AUDIO_DATA]: { buffer: Uint8Array }
     [Main.AI_GET_STATUS]: { engineId?: string; modelId?: string; customPath?: string } | undefined
     [Main.AI_SETUP]: AiSetupOptions
@@ -334,6 +343,8 @@ export interface MainSendPayloads {
 }
 
 export interface MainReturnPayloads {
+    [Main.TRAINING_STATUS]: import("../Training").TrainingStatus
+    [Main.TRAINING_CONFIG]: import("../Training").TrainingStatus
     // DEV
     [Main.IS_DEV]: boolean
     [Main.GET_CACHE_PATH]: string

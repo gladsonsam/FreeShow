@@ -69,7 +69,7 @@
     {:else}
         <!-- loading, inactive or listening -->
         <Center faded>
-            <T id="ai.waiting" />
+            <T id={state === "inactive" ? "ai.detection_history_hint" : "ai.waiting"} />
         </Center>
     {/if}
 </div>

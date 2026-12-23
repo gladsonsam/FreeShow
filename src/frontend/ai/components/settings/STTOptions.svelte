@@ -3,11 +3,14 @@
     import type { EngineStatus } from "../../../../types/ai/Ai"
     import { requestMain } from "../../../IPC/main"
     import { AudioMicrophone } from "../../../audio/audioMicrophone"
+    import { onMount } from "svelte"
+    import MaterialPopupButton from "../../../components/inputs/MaterialPopupButton.svelte"
     import Title from "../../../components/input/Title.svelte"
     import MaterialDropdown from "../../../components/inputs/MaterialDropdown.svelte"
     import Tip from "../../../components/main/Tip.svelte"
-    import { ai, mediaDownloads } from "../../../stores"
-    import { resolveSttEngine, SpeechToText } from "../../stt/stt"
+    import { activePopup, ai, mediaDownloads, popupData } from "../../../stores"
+    import { translateText } from "../../../utils/language"
+    import { resolveSttEngine } from "../../stt/stt"
 
     $: options = $ai.stt || {}
 
@@ -20,13 +23,20 @@
         })
     }
 
+    function updateMicrophone(id: string) {
+        const label = id ? microphones.find((microphone) => microphone.value === id)?.label || "" : ""
+        ai.update((a) => ({ ...a, stt: { ...a.stt, micDeviceId: id, micDeviceLabel: label } }))
+    }
+
     // STATUS
 
     let status: EngineStatus | null = null
-    $: if (selectedEngine) getStatus()
-    async function getStatus() {
-        const result = await requestMain(Main.AI_GET_STATUS, { engineId: selectedEngine })
-        status = result?.[selectedEngine] || null
+    $: if (selectedEngine) getStatus(selectedEngine)
+    onMount(getMicrophones)
+    async function getStatus(engine = selectedEngine) {
+        const result = await requestMain(Main.AI_GET_STATUS, { engineId: engine })
+        if (engine !== selectedEngine) return
+        status = result?.[engine] || null
 
         if (status?.ready) getMicrophones()
     }
@@ -41,44 +51,36 @@
 
     // MICS
 
-    let microphones: { value: string; label: string }[] = []
+    let microphones: { value: string; label: string }[] = [{ value: "", label: translateText("ai.system_microphone") }]
     function getMicrophones() {
-        AudioMicrophone.getList().then(async (devices) => {
-            microphones = devices.map((device) => ({ value: device.deviceId, label: device.label }))
-
-            // auto select the SYSTEM default input (the first listed device can be e.g. a continuity iPhone)
-            if (!options.micDeviceId && devices.length) {
-                const deviceId = await SpeechToText.resolveMicDeviceId("")
-                if (deviceId) updateValue("micDeviceId", deviceId)
-            }
+        AudioMicrophone.getList().then((devices) => {
+            microphones = [{ value: "", label: translateText("ai.system_microphone") }, ...devices.map((device) => ({ value: device.deviceId, label: device.label }))]
         })
     }
 
-    // const sttEngines = {
-    //     nemotron: { label: "Nemotron" }
-    // }
+    const engineOptions = [
+        { value: "lyrics-whisper", label: "Whisper medium" },
+        { value: "nemotron", label: "Nemotron" }
+    ]
     $: selectedEngine = $ai.stt?.engine || resolveSttEngine()
 </script>
 
 <Title label="ai.transcription" icon="microphone" />
+<MaterialDropdown label="ai.engine" options={engineOptions} value={selectedEngine} on:change={(event) => updateValue("engine", event.detail)} />
 
-<!-- Currently not needed as there's just one engine -->
-<!-- <InputRow>
-    <MaterialButton
-        title="titlebar.edit"
-        icon="edit"
-        style="width: 100%;"
-        on:click={() => {
-            popupData.set({ mode: "transcription" })
-            activePopup.set("ai_model_manager")
-        }}
-    >
-        <T id="ai.engine" />: <span style="font-weight: bold;">{sttEngines[selectedEngine]?.label}</span>
-    </MaterialButton>
-</InputRow> -->
+<MaterialPopupButton
+    label="ai.manage_model"
+    name={status?.ready ? "ai.model_ready" : "ai.model_setup"}
+    value={selectedEngine}
+    popupId="ai_model_manager"
+    icon="edit"
+    openEvent={() => {
+        popupData.set({ mode: "transcription" })
+        activePopup.set("ai_model_manager")
+    }}
+/>
 
-{#if status?.ready}
-    <MaterialDropdown label="midi.input" options={microphones} value={options.micDeviceId || ""} on:change={(e) => updateValue("micDeviceId", e.detail)} />
-{:else}
-    <Tip type="warning" value={status?.error || "No model available."} />
-{/if}
+<MaterialDropdown label="ai.microphone_input" options={microphones} value={options.micDeviceId || ""} on:change={(e) => updateMicrophone(e.detail)} />
+{#if status?.error}<Tip type="warning" value={status.error} top={8} />{/if}
+
+<Tip type="info" value="settings.auto_lyrics_shared_engine" top={8} />

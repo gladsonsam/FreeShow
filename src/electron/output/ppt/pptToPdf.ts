@@ -75,14 +75,16 @@ async function convertWithPowerPoint(inputPath: string, outputPath: string): Pro
 
     try {
         if (isWindows) {
-            const script = `$in = $env:PPT_IN; $out = $env:PPT_OUT; $ppt = New-Object -ComObject PowerPoint.Application; try { $ppt.DisplayAlerts = 1; $doc = $ppt.Presentations.Open([IO.Path]::GetFullPath($in), -1, 0, 0); $doc.SaveAs([IO.Path]::GetFullPath($out), 32); $doc.Close() } finally { $ppt.Quit(); [Runtime.InteropServices.Marshal]::ReleaseComObject($ppt) | Out-Null }`
-            await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { timeout: 60000, env: { ...process.env, PPT_IN: inputPath, PPT_OUT: outputPath } })
+            // paths go through env vars: PowerShell does not bind trailing args to param() when the script is passed with -Command
+            const script = `$in = $env:FREESHOW_PPT_IN; $out = $env:FREESHOW_PPT_OUT; $ppt = New-Object -ComObject PowerPoint.Application; try { $ppt.DisplayAlerts = 1; $doc = $ppt.Presentations.Open([IO.Path]::GetFullPath($in), -1, 0, 0); $doc.SaveAs([IO.Path]::GetFullPath($out), 32); $doc.Close() } finally { $ppt.Quit(); [Runtime.InteropServices.Marshal]::ReleaseComObject($ppt) | Out-Null }`
+            await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { timeout: 60000, env: { ...process.env, FREESHOW_PPT_IN: inputPath, FREESHOW_PPT_OUT: outputPath } })
         } else if (isMac) {
             const script = `on run argv\nset inPath to item 1 of argv\nset outPath to item 2 of argv\ntell application "Microsoft PowerPoint"\nset theDoc to open (POSIX file inPath)\nsave theDoc in (POSIX file outPath) as save as PDF\nclose theDoc saving no\nend tell\nend run`
             await execFileAsync("osascript", ["-e", script, "--", inputPath, outputPath], { timeout: 60000 })
         }
     } catch (err) {
         // PowerPoint not available or failed
+        console.error("[pptToPdf] PowerPoint conversion failed:", err)
     }
     return fs.existsSync(outputPath)
 }

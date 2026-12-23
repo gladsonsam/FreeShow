@@ -1,6 +1,6 @@
 <script lang="ts">
     // animated AI gradient ring - wraps any content to visually mark it as an AI feature area
-    export let state: "loading" | "inactive" | "error" | "listening" | "processing" = "listening"
+    export let state: "loading" | "inactive" | "error" | "listening" | "processing" | "paused" = "listening"
     export let audioLevel = 0.0
     export let borderRadius = "20px"
     export let borderWidth = "3px"
@@ -44,6 +44,16 @@
         box-shadow: 0 12px 35px rgba(0, 0, 0, 0.6);
     }
 
+    .card-border-wrapper.state-paused {
+        background: linear-gradient(135deg, #856d82, #66567b, #7997a6, #6b9693);
+        animation: none;
+    }
+
+    .card-border-wrapper.state-inactive,
+    .card-border-wrapper.state-error {
+        animation: none;
+    }
+
     .card-border-wrapper.state-listening {
         /* box-shadow: 0 0 calc(8px + var(--audio-level) * 16px) rgba(255, 0, 127, calc(0.3 + var(--audio-level) * 0.4)); */
         box-shadow: 0 0 calc(20px + var(--audio-level) * 30px) rgba(255, 0, 127, calc(0.2 + var(--audio-level) * 0.4));
@@ -52,7 +62,7 @@
     .inner-content {
         width: 100%;
         height: 100%;
-        background: rgb(17 24 39 / var(--opacity, 1));
+        background: var(--ai-panel-background, rgb(17 24 39 / var(--opacity, 1)));
         border-radius: inherit;
         overflow: hidden;
         position: relative;

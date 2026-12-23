@@ -1,3 +1,4 @@
+import { TrainingCapture } from "../training/TrainingCapture"
 import * as Sentry from "@sentry/electron/main"
 import type { BrowserWindow, DesktopCapturerSource } from "electron"
 import { app, desktopCapturer, screen, shell, systemPreferences } from "electron"
@@ -69,6 +70,13 @@ export const mainResponses: MainResponses = {
     [Main.IP]: () => getLocalIPs(),
     [Main.CHECK_RAM_USAGE]: () => checkRamUsage(),
     // STORES
+    [Main.TRAINING_STATUS]: () => TrainingCapture.status(),
+    [Main.TRAINING_CONFIG]: (data) => TrainingCapture.configure(data),
+    [Main.TRAINING_OUTPUT]: (data) => TrainingCapture.output(data),
+    [Main.TRAINING_EVENT]: (data) => TrainingCapture.event(data.type, data.data),
+    [Main.TRAINING_OPEN_FOLDER]: () => {
+        void TrainingCapture.openFolder()
+    },
     [Main.SETTINGS]: () => getStore("SETTINGS"),
     [Main.SYNCED_SETTINGS]: () => getStore("SYNCED_SETTINGS"),
     [Main.STAGE]: () => getStore("STAGE"),
@@ -302,7 +310,7 @@ export const mainResponses: MainResponses = {
     [Main.AI_GET_MODELS]: (data) => fetchProviderModels(data.providerId),
     [Main.AI_GET_BIN]: () => LocalModelManager.getDownloadedBinFiles(),
     [Main.AI_LISTEN_START]: (data) => SpeechToText.listen(data.engine, data.engineOptions),
-    [Main.AI_LISTEN_STOP]: () => SpeechToText.stop(),
+    [Main.AI_LISTEN_STOP]: (data) => SpeechToText.stop(!!data?.discard),
     [Main.AI_AUDIO_DATA]: (data) => SpeechToText.pushAudio(data.buffer),
     [Main.AI_GET_STATUS]: (data) => aiGetModelStatus(data),
     [Main.AI_SETUP]: (data) => aiHandleLocalSetup(data),
