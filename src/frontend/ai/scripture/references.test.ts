@@ -29,6 +29,10 @@ const mockCacheData: BibleCacheData = {
 }
 
 describe("normalizeReferences - Multilingual", () => {
+    it("finds a reference in the middle of a sentence", () => {
+        expect(normalizeReferences("turn with me to John chapter 3 verse 16", mockCacheData)).toBe("turn with me to John 3:16")
+        expect(normalizeReferences("as it says in 1 Jean 1 verset 9", mockCacheData)).toBe("as it says in 1 Jean 1:9")
+    })
     it("normalizes spoken French references", () => {
         // "Jean chapitre trois verset seize"
         const numbersNormalized = normalizeNumbers("Jean chapitre trois verset seize")

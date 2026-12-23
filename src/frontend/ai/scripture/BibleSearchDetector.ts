@@ -292,8 +292,12 @@ export class BibleSearchDetector {
 
         const highValueTokensWithWeight: Array<{ wordId: number; weightedIdf: number }> = []
 
+        // Saying a word again is not more evidence for a verse, so only its last use counts.
+        const lastIndex = new Map(inputTokens.map((token, index) => [token, index]))
+
         for (let index = 0; index < inputTokens.length; index++) {
             const token = inputTokens[index]
+            if (lastIndex.get(token) !== index) continue
             const wordId = this.cacheData.vocabToIdMap.get(token)
             if (wordId === undefined) continue
 
@@ -335,6 +339,7 @@ export class BibleSearchDetector {
 
         const oovIdf = Math.min(5.0, Math.log(this.cacheData.totalVerses + 1) * 0.5)
         const recentHighValueIdfSum = inputTokens.reduce((sum, token, index) => {
+            if (lastIndex.get(token) !== index) return sum
             const wordId = this.cacheData.vocabToIdMap.get(token)
             const idf = wordId === undefined ? oovIdf : this.cacheData.wordIdf[wordId]
             if (idf <= tokenThreshold) return sum

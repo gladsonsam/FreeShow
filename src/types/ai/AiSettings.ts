@@ -1,5 +1,6 @@
 export interface AiSettings {
     enabled?: boolean
+    quiet?: boolean // listen and log, but never show or present anything
     stt?: SttSettings
     llm?: LlmSettings
 
@@ -9,6 +10,7 @@ export interface AiSettings {
 interface SttSettings {
     // enabled?: boolean
     micDeviceId?: string
+    micDeviceLabel?: string // finds the same input again when its id changes, e.g. after reinstalling Windows
 
     engine?: string
     // per-engine options
