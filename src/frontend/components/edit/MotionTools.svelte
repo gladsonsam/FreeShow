@@ -3,6 +3,7 @@
     import type { MotionItem } from "../../../types/Effects"
     import { effects } from "../../stores"
     import { translateText } from "../../utils/language"
+    import { mediaExtensions } from "../../values/extensions"
     import { clone } from "../helpers/array"
     import { hexToHSL, hslToHex } from "../helpers/color"
     import { history } from "../helpers/history"
@@ -10,9 +11,10 @@
     import T from "../helpers/T.svelte"
     import MaterialButton from "../inputs/MaterialButton.svelte"
     import MaterialColorInput from "../inputs/MaterialColorInput.svelte"
+    import MaterialFilePicker from "../inputs/MaterialFilePicker.svelte"
     import MaterialNumberInput from "../inputs/MaterialNumberInput.svelte"
     import MaterialToggleSwitch from "../inputs/MaterialToggleSwitch.svelte"
-    import { createMotionItem, drawMotionBackground, motionAir, motionLooks, motionPalettes } from "../output/effects/motionBackground"
+    import { createMotionItem, drawMotionBackground, motionAir, motionLooks, motionPalettes, photoLooks } from "../output/effects/motionBackground"
 
     export let effectId: string
     export let index: number
@@ -58,18 +60,23 @@
         change({ colors: [hslToHex(h, s, 5), hslToHex(h, s, 27), color, hslToHex(h, s, 90)] })
     }
 
+    $: isPhoto = photoLooks.includes(item.look)
+    function setMedia(media: string) {
+        change({ media, look: isPhoto === !!media ? item.look : media ? "natural" : "glory" })
+    }
+
     const pick = (list: any[]) => list[Math.floor(Math.random() * list.length)]
     function surprise() {
-        change({ look: pick(motionLooks), colors: pick(palettes), air: pick(motionAir), seed: pick([...Array(50).keys()]), size: 0.8 + Math.random() * 0.8 })
+        change({ look: pick(isPhoto ? photoLooks : motionLooks), colors: pick(palettes), air: pick(motionAir), seed: pick([...Array(50).keys()]), size: 0.8 + Math.random() * 0.8 })
     }
 
     // draw one at a time, as each look must be prepared the first time
-    function thumbnail(canvas: HTMLCanvasElement, data: { look: string; colors: string[]; i: number }) {
+    function thumbnail(canvas: HTMLCanvasElement, data: { look: string; colors: string[]; media?: string; i: number }) {
         let drawn = ""
-        function update({ look, colors, i }: typeof data) {
-            if (drawn === colors.join()) return
-            drawn = colors.join()
-            setTimeout(() => drawMotionBackground(canvas.getContext("2d")!, { ...createMotionItem(look), colors, brightness: 0.7 }, 20), i * 30)
+        function update({ look, colors, media, i }: typeof data) {
+            if (drawn === colors.join() + media) return
+            drawn = colors.join() + media
+            setTimeout(() => drawMotionBackground(canvas.getContext("2d")!, { ...createMotionItem(look), colors, media, brightness: 0.7 }, 20), i * 30)
         }
         update(data)
         return { update }
@@ -80,6 +87,19 @@
     <Icon id="autofill" white />
     <T id="motion.surprise" />
 </MaterialButton>
+
+<MaterialFilePicker label="motion.photo" value={item.media} filter={{ name: "Media files", extensions: mediaExtensions }} on:change={(e) => setMedia(e.detail)} allowEmpty />
+
+{#if item.media}
+    <div class="grid" style="--columns: 3;">
+        {#each photoLooks as look, i}
+            <button class:active={item.look === look} on:click={() => change({ look })}>
+                <canvas width="192" height="108" use:thumbnail={{ look, colors: item.colors, media: item.media, i }} />
+                <span>{translateText("motion." + look)}</span>
+            </button>
+        {/each}
+    </div>
+{/if}
 
 <div class="grid" style="--columns: 3;">
     {#each motionLooks as look, i}

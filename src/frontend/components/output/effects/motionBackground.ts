@@ -1,4 +1,5 @@
 import type { Effect, MotionItem } from "../../../../types/Effects"
+import { encodeFilePath, getExtension, getMediaType, isLocalFile, locateMediaFile } from "../../helpers/media"
 
 // Every look is a GLSL function returning light for a point (y: -0.5 to 0.5), using the palette C (shadow, mid, main, highlight).
 // Values above 1 are intentional: they bloom before being tone mapped.
@@ -6,7 +7,7 @@ import type { Effect, MotionItem } from "../../../../types/Effects"
 const COMMON = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
-uniform vec2 R; uniform float T, S, Z; uniform vec3 C[4]; uniform int A;
+uniform vec2 R; uniform float T, S, Z; uniform vec3 C[4]; uniform int A; uniform sampler2D P; uniform vec2 K;
 float solid = 0.; // keeps glow away from silhouettes and black
 float fall(float a, float b, float x) { return 1. - smoothstep(a, b, x); }
 float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -19,6 +20,7 @@ float noise(vec2 p) {
 const mat2 M = mat2(.8, .6, -.6, .8);
 float fbm(vec2 p, int n) { float a = .5, s = 0.; for (int i = 0; i < n; i++) { s += a * noise(p); p = M * p * 2.03 + 17.1; a *= .5; } return s; }
 vec3 ramp(float t) { t = clamp(t, 0., 1.) * 3.; return t < 1. ? mix(C[0], C[1], t) : t < 2. ? mix(C[1], C[2], t - 1.) : mix(C[2], C[3], t - 2.); }
+vec3 photo(vec2 p, float blur) { return pow(textureLod(P, p * min(Z, 1.) * K + .5, blur + max(0., log2(float(textureSize(P, 0).x) / 1920.))).rgb, vec3(2.2)); }
 float streaks(vec2 dir, float n, float t) { return noise(dir * n + vec2(t, S * 3.7)); }
 float stars(vec2 p, float z, float amount) {
     vec2 g = p * z + S, id = floor(g), d = fract(g) - .5 - (h2(id) - .5) * .7; float s = h1(id + 7.);
@@ -238,6 +240,40 @@ vec3 look(vec2 p) {
 }`
 }
 
+// these use an image or video chosen by the user
+const PHOTO_LOOKS = {
+    natural: `
+vec3 look(vec2 p) {
+    float a = T * .11 + S; vec2 q = p / (1.17 + .06 * sin(a * .7)) + vec2(.035 * sin(a), .02 * cos(a * .8)) + .014 * vec2(noise(p * 1.6 + T * .08), noise(p * 1.6 - T * .07 + 9.));
+    vec3 c = photo(q, 0.) * .6; float ray = pow(clamp(.5 + noise(vec2((p.x + p.y * .5) * 1.3 - T * .06, S)) + .3 * noise(vec2((p.x + p.y * .4) * 5. + T * .05, S)), 0., 1.), 3.);
+    return c + mix(C[2], C[3], .4) * ray * (.06 + c) * .7;
+}`,
+    liquid: `
+vec3 look(vec2 p) {
+    vec2 q = p / 1.3; for (float i = 1.; i < 5.; i++) q += .07 / i * sin(i * 3.2 * q.yx + vec2(T * .31, -T * .26) + i * 2.1 + S);
+    vec2 bend = q - p / 1.3; float shine = pow(clamp(.5 + .8 * (dFdx(bend.x) + dFdy(bend.y)) * R.y, 0., 1.), 4.);
+    return photo(q, 0.) * (.5 + .45 * shine) + mix(C[2], C[3], .5) * shine * .07;
+}`,
+    // the colors of the picture, without details
+    soft: `
+vec3 look(vec2 p) {
+    vec2 q = p / 1.3 + .16 * vec2(noise(p * 1.1 + T * .07 + S), noise(p * 1.1 - T * .06 + 5.)); vec3 c = vec3(0);
+    for (float i = 0.; i < 12.; i++) c += photo(q + .03 * sqrt(i + .5) * vec2(cos(i * 2.4), sin(i * 2.4)), 5.); c /= 12.;
+    return max(mix(vec3(dot(c, vec3(.3, .6, .1))), c, 1.35), 0.) * (.62 + .35 * noise(p * .9 - T * .06 + S));
+}`,
+    duotone: `
+vec3 look(vec2 p) {
+    float a = T * .09 + S; vec2 q = p / 1.14 + vec2(.035 * sin(a), .02 * cos(a * .8)); float l = pow(dot(photo(q, 0.), vec3(.21, .72, .07)), .5), wave = noise(p * .9 + vec2(T * .1, -T * .06) + S);
+    return ramp(l * 1.05 + wave * .22 - .02) * (.16 + l * .95) * (1. + .5 * wave);
+}`,
+    mosaic: `
+vec3 look(vec2 p) {
+    vec2 g = p * 11. + S, i = floor(g), at = vec2(0), v; float a = 9., b = 9.;
+    for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { v = i + vec2(x, y); v += .5 + .4 * sin(h2(v) * 6.28 + T * .1); float d = distance(g, v); if (d < a) { b = a; a = d; at = v; } else b = min(b, d); }
+    return photo((at - S) / 12., 4.) * smoothstep(.02, .1, b - a) * (.7 + .8 * noise(at * .3 + vec2(T * .14, -T * .08))) * (1.1 - .3 * a);
+}`
+}
+
 const SCENE_END = `
 vec3 air(vec2 p) {
     vec3 c = vec3(0);
@@ -267,13 +303,13 @@ uniform sampler2D X;
 void main() { vec3 c = vec3(0); for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) c += texture(X, uv + vec2(x, y) / R).rgb * float((2 - abs(x)) * (2 - abs(y))); o = vec4(c / 16., 1); }`
 
 const GRADE = `
-uniform sampler2D X, B; uniform float glow, light, safe;
+uniform sampler2D X, B; uniform float glow, light, safe, tint;
 void main() {
     vec2 v = uv - .5; vec4 x = texture(X, uv); vec3 b = texture(B, uv).rgb, c = (x.rgb + b * glow * (1. - .85 * x.a)) * light * (1. - .55 * smoothstep(.2, .9, dot(v, v) * 2.4));
     c /= 1. + safe * light * dot(b, vec3(.3)) * (1. - smoothstep(.3, .9, length(v * vec2(1.1, 1.6)))); c = clamp(c * (2.51 * c + .09) / (c * (2.43 * c + .59) + .14), 0., 1.);
     // readable text: brightness in the middle can approach but never pass a 4.5:1 contrast with white, and moves towards the main color instead of gray
     vec2 z = v / vec2(.45, .25); z *= z; float cap = mix(.175, .36, smoothstep(1., 1.95, pow(dot(z, z), .25))); const vec3 Y = vec3(.2126, .7152, .0722); float l = dot(c, Y);
-    vec3 held = mix(c / max(l, 1e-4), C[2] / max(dot(C[2], Y), 1e-3), .6 * smoothstep(.04, .9, l)) * cap * (1. - exp(-2.2 * pow(l, .8))) * 1.12;
+    vec3 held = mix(c / max(l, 1e-4), C[2] / max(dot(C[2], Y), 1e-3), tint * smoothstep(.04, .9, l)) * cap * (1. - exp(-2.2 * pow(l, .8))) * 1.12;
     held = mix(vec3(dot(held, Y)), held, 1.08); c = clamp(mix(c, held, safe), 0., 1.);
     c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1. / 2.4)) - .055, step(.0031308, c)); o = vec4(c + (h1(gl_FragCoord.xy + fract(T) * 91.) - .5) * .007 * min(1., 40. * dot(c, vec3(1))), 1); // grain hides banding, but black stays black
 }`
@@ -282,6 +318,7 @@ const VERTEX = `#version 300 es
 out vec2 uv; void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = p; gl_Position = vec4(p * 2. - 1., 0, 1); }`
 
 export const motionLooks = Object.keys(LOOKS)
+export const photoLooks = Object.keys(PHOTO_LOOKS)
 export const motionAir = ["none", "dust", "embers", "snow", "bokeh"]
 export const motionPalettes: Record<string, string[]> = {
     gold: ["#160902", "#853a0a", "#f0902f", "#ffdcae"],
@@ -353,11 +390,14 @@ function createEngine(): Engine | null {
         powerPreference: "high-performance"
     })
     if (!gl) return null
-    canvas.addEventListener("webglcontextlost", () => (engine = undefined))
+    canvas.addEventListener("webglcontextlost", () => {
+        engine = undefined
+        Object.keys(photos).forEach(removePhoto)
+    })
 
     const hdr = !!gl.getExtension("EXT_color_buffer_float")
-    // half resolution, and then smaller and smaller for the glow
-    const targets = [2, 4, 8, 16, 32, 64, 128].map((scale) => {
+    // full resolution for photos, otherwise half, and then smaller and smaller for the glow
+    const targets = [1, 2, 4, 8, 16, 32, 64, 128].map((scale) => {
         const [width, height] = [Math.round(WIDTH / scale), Math.round(HEIGHT / scale)]
         const texture = gl.createTexture()!
         gl.bindTexture(gl.TEXTURE_2D, texture)
@@ -395,6 +435,84 @@ function usePass({ gl, passes }: Engine, id: string, source: string) {
     return passes[id].uniform
 }
 
+type Photo = { source?: HTMLCanvasElement | HTMLVideoElement; aspect: number; texture?: WebGLTexture; drawn?: number; failed?: boolean; timeout?: NodeJS.Timeout }
+const photos: Record<string, Photo> = {}
+// still previews must be drawn again when the photo has loaded
+const waiting = new Map<CanvasRenderingContext2D, { path: string; draw: () => void }>()
+
+async function loadPhoto(path: string) {
+    const photo: Photo = (photos[path] = { aspect: 1 })
+    const done = (values: Partial<Photo>) => {
+        if (photos[path] !== photo) return (values.source as HTMLVideoElement | undefined)?.pause?.()
+        Object.assign(photo, values)
+        waiting.forEach((a) => a.path === path && a.draw())
+    }
+
+    const located = await locateMediaFile(path)
+    if (!located || photos[path] !== photo) return done({ failed: true })
+
+    const isVideo = getMediaType(getExtension(located.path)) === "video"
+    const elem = isVideo ? document.createElement("video") : new Image()
+    if (!isLocalFile(located.path)) elem.crossOrigin = "anonymous"
+    elem.onerror = () => done({ failed: true })
+
+    if (elem instanceof HTMLVideoElement) {
+        elem.muted = elem.loop = true
+        elem.autoplay = true
+        elem.requestVideoFrameCallback(() => done({ source: elem, aspect: elem.videoWidth / elem.videoHeight }))
+    } else {
+        elem.onload = () => {
+            // no need for more pixels than the output
+            const scale = Math.min(1, Math.max(WIDTH / elem.width, HEIGHT / elem.height))
+            const source = document.createElement("canvas")
+            source.width = Math.round(elem.width * scale)
+            source.height = Math.round(elem.height * scale)
+            source.getContext("2d")!.drawImage(elem, 0, 0, source.width, source.height)
+            done({ source, aspect: source.width / source.height })
+        }
+    }
+    elem.src = encodeFilePath(located.path)
+}
+
+function removePhoto(path: string) {
+    const { source, texture, timeout } = photos[path]
+    clearTimeout(timeout)
+    if (source instanceof HTMLVideoElement) {
+        source.pause()
+        source.removeAttribute("src")
+        source.load()
+    }
+    if (texture) engine?.gl.deleteTexture(texture)
+    delete photos[path]
+}
+
+function usePhoto(gl: WebGL2RenderingContext, path: string, speed: number) {
+    if (!photos[path]) loadPhoto(path)
+    const photo = photos[path]
+
+    // stop when it's no longer shown
+    clearTimeout(photo.timeout)
+    photo.timeout = setTimeout(() => removePhoto(path), 10000)
+    if (!photo.source) return photo
+
+    const time = photo.source instanceof HTMLVideoElement ? photo.source.currentTime : 0
+    if (photo.source instanceof HTMLVideoElement) photo.source.playbackRate = Math.max(0.1, speed)
+
+    const isNew = !photo.texture
+    if (isNew) photo.texture = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, photo.texture!)
+    if (isNew || photo.drawn !== time) {
+        photo.drawn = time
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, photo.source)
+        gl.generateMipmap(gl.TEXTURE_2D)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT)
+    }
+    return photo
+}
+
 const toLinear = (hex: string) => [1, 3, 5].map((i) => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2))
 
 export function drawMotionBackground(ctx: CanvasRenderingContext2D, item: MotionItem, time: number) {
@@ -408,8 +526,22 @@ export function drawMotionBackground(ctx: CanvasRenderingContext2D, item: Motion
         return
     }
 
-    const { gl, targets } = engine
-    const look: string = LOOKS[item.look] ? item.look : "glory"
+    const { gl } = engine
+    let look: string = LOOKS[item.look] || PHOTO_LOOKS[item.look] ? item.look : "glory"
+    waiting.delete(ctx)
+    const photo = PHOTO_LOOKS[look] && usePhoto(gl, item.media || "", item.speed)
+    if (photo?.failed) look = "wash"
+    else if (photo && !photo.source) {
+        const draw = () => {
+            ctx.globalCompositeOperation = "destination-over" // stay behind other effects
+            drawMotionBackground(ctx, item, time)
+            ctx.globalCompositeOperation = "source-over"
+        }
+        waiting.set(ctx, { path: item.media || "", draw })
+        return
+    }
+    const isPhoto = !!PHOTO_LOOKS[look]
+    const targets = engine.targets.slice(isPhoto && look !== "soft" ? 0 : 1)
     const colors = item.colors.flatMap(toLinear)
     const draw = (target: Target | null) => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, target?.frame || null)
@@ -418,13 +550,14 @@ export function drawMotionBackground(ctx: CanvasRenderingContext2D, item: Motion
     }
 
     gl.disable(gl.BLEND)
-    let u = usePass(engine, look, LOOKS[look] + SCENE_END)
+    let u = usePass(engine, look, (LOOKS[look] || PHOTO_LOOKS[look]) + SCENE_END)
     gl.uniform2f(u("R"), targets[0].width, targets[0].height)
     gl.uniform1f(u("T"), time)
     gl.uniform1f(u("S"), item.seed)
     gl.uniform1f(u("Z"), item.size)
     gl.uniform3fv(u("C"), colors)
     gl.uniform1i(u("A"), Math.max(0, motionAir.indexOf(item.air)))
+    if (isPhoto) gl.uniform2fv(u("K"), photo.aspect > WIDTH / HEIGHT ? [1 / photo.aspect, 1] : [HEIGHT / WIDTH, (photo.aspect * HEIGHT) / WIDTH])
     draw(targets[0])
 
     u = usePass(engine, "down", BLUR_DOWN)
@@ -455,6 +588,7 @@ export function drawMotionBackground(ctx: CanvasRenderingContext2D, item: Motion
     gl.uniform3fv(u("C"), colors)
     gl.uniform1f(u("glow"), item.glow * 0.55)
     gl.uniform1f(u("light"), 0.3 + item.brightness * 1.5)
+    gl.uniform1f(u("tint"), isPhoto && look !== "duotone" ? 0.25 : 0.6)
     gl.uniform1f(u("safe"), item.readable ? 1 : 0)
     draw(null)
 

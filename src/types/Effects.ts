@@ -183,6 +183,7 @@ export interface MeshGradientItem extends EffectItem<"mesh_gradient"> {
 
 export interface MotionItem extends EffectItem<"motion"> {
     look: string
+    media?: string // path to a photo or video
     colors: string[] // shadow, mid, main, highlight
     air: string // floating particles
     speed: number
