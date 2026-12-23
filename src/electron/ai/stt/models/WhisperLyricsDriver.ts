@@ -1,8 +1,12 @@
 // Fixed-window local recognizer for singing. Uses the same native runtime as Nemotron.
+import { cpus } from "node:os"
 import path from "node:path"
 import { loadSherpa } from "../../setup/sherpa-onnx"
 import type { DriverCallbacks, TranscriptionDriver } from "../sttHelper"
 import { int16ToFloat32 } from "./NemotronDriver"
+// Two threads only just keep up on a power-saving mini PC, and then speech is skipped.
+// More than four barely helps: writing the words, not hearing them, is the slow part.
+const THREADS = Math.min(4, Math.max(2, Math.floor(cpus().length / 4)))
 export class WhisperLyricsDriver implements TranscriptionDriver {
     private recognizer: any
     private pending = new Float32Array(0)
@@ -12,7 +16,7 @@ export class WhisperLyricsDriver implements TranscriptionDriver {
     constructor(private options: DriverCallbacks & { modelDir: string; language?: string; runtimeDir?: string; sherpa?: any }) {}
     async start() {
         const sherpa = this.options.sherpa || loadSherpa(this.options.runtimeDir)
-        this.recognizer = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: 16000, featureDim: 80 }, modelConfig: { whisper: { encoder: path.join(this.options.modelDir, "medium-encoder.int8.onnx"), decoder: path.join(this.options.modelDir, "medium-decoder.int8.onnx"), language: this.options.language || "en", task: "transcribe", tailPaddings: 300 }, tokens: path.join(this.options.modelDir, "medium-tokens.txt"), numThreads: 2, provider: "cpu" }, decodingMethod: "greedy_search" })
+        this.recognizer = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: 16000, featureDim: 80 }, modelConfig: { whisper: { encoder: path.join(this.options.modelDir, "medium-encoder.int8.onnx"), decoder: path.join(this.options.modelDir, "medium-decoder.int8.onnx"), language: this.options.language || "en", task: "transcribe", tailPaddings: 300 }, tokens: path.join(this.options.modelDir, "medium-tokens.txt"), numThreads: THREADS, provider: "cpu" }, decodingMethod: "greedy_search" })
     }
     skipAudio(samples: number) {
         if (samples <= 0 || this.stopped) return
