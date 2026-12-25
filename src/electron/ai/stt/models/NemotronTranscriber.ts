@@ -2,7 +2,7 @@ import path from "path"
 import { LiveAudioQueue } from "../liveAudioQueue"
 import type { SttEngineOptions } from "../../../../types/ai/AiSettings"
 import { LocalModelManager } from "../../setup/LocalModelManager"
-import { ensureOnnxRuntime, isOnnxRuntimeReady } from "../../setup/onnxruntime"
+import { ensureOpenvino, isOpenvinoReady } from "../../setup/openvino"
 import { ensureSherpaRuntime, getSherpaWorkerEnv, isSherpaRuntimeReady } from "../../setup/sherpa-onnx"
 import { NemotronSetupManager } from "../../setup/models/nemotron"
 import { LyricsFollowerSetupManager } from "../../setup/models/lyricsFollower"
@@ -62,10 +62,10 @@ export class NemotronTranscriber {
 
     async start() {
         this.modelDir = LocalModelManager.getModelDir(ENGINES[this.engine].id)
-        this.runtimeDir = LocalModelManager.getEngineDir(this.engine === "lyrics" ? "onnxruntime" : "sherpa-onnx")
+        this.runtimeDir = LocalModelManager.getEngineDir(this.engine === "lyrics" ? "openvino" : "sherpa-onnx")
         const isLyrics = this.engine === "lyrics"
-        if (!(isLyrics ? isOnnxRuntimeReady : isSherpaRuntimeReady)(this.runtimeDir)) {
-            await (isLyrics ? ensureOnnxRuntime : ensureSherpaRuntime)(this.runtimeDir, ENGINES[this.engine].setup.getDownloadManager())
+        if (!(isLyrics ? isOpenvinoReady : isSherpaRuntimeReady)(this.runtimeDir)) {
+            await (isLyrics ? ensureOpenvino : ensureSherpaRuntime)(this.runtimeDir, ENGINES[this.engine].setup.getDownloadManager())
         }
         if (this.stopped) return false
         if (await this.startWorker()) return true

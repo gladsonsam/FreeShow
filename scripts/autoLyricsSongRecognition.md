@@ -56,7 +56,7 @@ With the optional lyrics follower installed (Settings, Smart, speech model setup
 - From the singing pace it works out when the next slide is needed, so a result that is two seconds late does little harm.
 - Each window is also scored as a whole, per letter heard. Talking, or another song than the one on screen, fits badly, and then nothing is marked.
 
-It runs in its own process, because on Windows its runtime shares a library name with sherpa-onnx. Parakeet keeps listening for songs and Bible references, and takes over slide suggestions when the follower has been silent for ten seconds.
+It runs in its own process, on OpenVINO: on the graphics of an Intel processor if there is one, otherwise on the processor. On the church PC (i7-13700T held at 1.2 GHz) one window takes 0.9 seconds on the graphics, next to Parakeet; ONNX Runtime needed 9 on the processor, which is far too late. Parakeet keeps listening for songs and Bible references, and takes over slide suggestions when the follower has been silent for ten seconds.
 
 Its constants were chosen on 4 and 11 December 2026. Changes marked in time by the strict count in `scripts/serviceReplay.md`:
 

@@ -18,7 +18,7 @@ The recording is either the OBS file or the WAV FreeShow saved. The journal has 
 
 Add `--engine parakeet --models <parakeet model folder>` to transcribe the way the app does with Parakeet: overlapping windows, which slide hints need. `--shows <FreeShow Shows folder>` lets the replay offer verses from arrangements that were not on screen.
 
-Add `--engine lyrics --models <lyrics-follower model folder> --runtime <onnxruntime folder>` to follow the lyrics letter by letter instead (`bin/lyrics-follower/models` and `bin/onnxruntime` in the FreeShow data folder). Songs are not detected this way, only slides.
+Add `--engine lyrics --models <lyrics-follower model folder> --runtime <openvino folder>` to follow the lyrics letter by letter instead (`bin/lyrics-follower/models` and `bin/openvino` in the FreeShow data folder). Songs are not detected this way, only slides.
 
 Options:
 

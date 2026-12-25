@@ -1941,7 +1941,7 @@
         "system_microphone": "System default microphone",
         "manage_model": "Speech model setup",
         "lyrics_follower": "Lyrics follower",
-        "lyrics_follower_tip": "Optional, about 700 MB. Follows the lyrics on screen while they are sung, for better slide suggestions. Needs a fast computer.",
+        "lyrics_follower_tip": "Optional, about 1.3 GB. Follows the lyrics on screen while they are sung, for better slide suggestions. Runs best on a computer with Intel graphics.",
         "model_ready": "Ready to use",
         "model_setup": "Set up a speech model",
         "detection_listening": "Listening",
