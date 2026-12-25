@@ -551,11 +551,24 @@
         /* z-index: 2; */
     }
 
-    /* the words being sung */
-    .main.suggested {
-        outline: 3px dashed var(--text);
-        outline-offset: -2px;
-        z-index: 1;
+    /* being sung: the active outline's shape in the AI colors, without the pink that marks active slides */
+    .main.suggested::after {
+        content: "";
+        position: absolute;
+        inset: -1px;
+        padding: 2px;
+        background: linear-gradient(135deg, #7928ca, #4ed6ff, #00dfd8);
+        mask:
+            linear-gradient(#000 0 0) content-box exclude,
+            linear-gradient(#000 0 0);
+        pointer-events: none;
+        z-index: 3;
+        animation: suggested 0.2s ease-out;
+    }
+    @keyframes suggested {
+        from {
+            opacity: 0;
+        }
     }
 
     .group_box {

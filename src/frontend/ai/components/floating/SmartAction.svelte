@@ -1,14 +1,28 @@
 <script lang="ts">
     import { fly } from "svelte/transition"
+    import { autoLyricsController } from "../../../audio/lyrics/autoLyricsController"
+    import { songRecognition, songRecognitionController } from "../../../audio/lyrics/songRecognitionController"
     import { getShortBibleName } from "../../../components/drawer/bible/scripture"
     import Icon from "../../../components/helpers/Icon.svelte"
+    import { openShow } from "../../../components/helpers/show"
     import MaterialButton from "../../../components/inputs/MaterialButton.svelte"
-    import { aiSmartAction, scriptures } from "../../../stores"
+    import { activePage, aiSmartAction, scriptures, showsCache } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import AiRing from "./AiRing.svelte"
     import ConfidenceMeter from "./ConfidenceMeter.svelte"
 
     $: smartAction = $aiSmartAction
+
+    // Words being sung that the arrangement on screen leaves out. Other slides are marked in the slide list.
+    $: missingSlide = $songRecognition.hint?.otherLayout ? $songRecognition.hint : null
+    $: missingSlideShow = missingSlide ? $showsCache[missingSlide.showId] : null
+    $: song = $songRecognition.candidates[0]
+
+    function openSong() {
+        openShow(song.id)
+        activePage.set("show")
+        songRecognitionController.opened(song.id)
+    }
 </script>
 
 <!-- this will show the latest transcript segment (& interim) -->
@@ -22,13 +36,15 @@
     </div>
 {/if} -->
 
-{#if smartAction}
+{#if missingSlide || song || smartAction}
     <div class="ticker-wrap" transition:fly={{ x: 45 + 62 / 2, duration: 200 }}>
         <!-- border-radius: 50px 10px 10px 50px; -->
         <MaterialButton
             style="padding: 0;border-radius: 50px;"
             on:click={() => {
-                if (smartAction?.trigger) {
+                if (missingSlide) autoLyricsController.showSuggestedSlide()
+                else if (song) openSong()
+                else if (smartAction?.trigger) {
                     smartAction.trigger()
                     setTimeout(() => aiSmartAction.set(null), 500)
                 } else {
@@ -39,7 +55,16 @@
             <!-- borderRadius="20px 10px 10px 20px" -->
             <AiRing opacity={0.85}>
                 <div class="suggestion" style="margin-right: calc((62px / 2) - 4px);">
-                    {#if smartAction?.action === "presented"}
+                    {#if missingSlide}
+                        <Icon id="play" white />
+                        <p>Click to present:</p>
+                        <span class="lyrics">{missingSlide.text.split("\n")[0]}</span>
+                        <span class="translation">({missingSlideShow?.name} · {missingSlideShow?.layouts?.[missingSlide.layoutId]?.name})</span>
+                    {:else if song}
+                        <Icon id="song" white />
+                        <p>{translateText("main.open")}:</p>
+                        <span class="lyrics">{song.title}</span>
+                    {:else if smartAction?.action === "presented"}
                         <Icon id="check" white />
                         <p>Presented:</p>
                         <span style="font-weight: bold;">{smartAction.content}</span>
@@ -63,7 +88,7 @@
                         </span>
                     {/if}
 
-                    {#if smartAction?.confidence}
+                    {#if !missingSlide && !song && smartAction?.confidence}
                         <ConfidenceMeter confidence={smartAction.confidence} />
                     {/if}
                 </div>
@@ -95,5 +120,14 @@
         gap: 8px;
 
         padding: 8px 12px;
+    }
+
+    .lyrics {
+        font-weight: bold;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .translation {
+        opacity: 0.7;
     }
 </style>

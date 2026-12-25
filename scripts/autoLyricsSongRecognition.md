@@ -41,8 +41,8 @@ While a song is on screen, `slideFollower.ts` estimates which slide is being sun
 
 With the Parakeet model (NVIDIA Parakeet TDT 0.6b v2, English only), `ParakeetDriver.ts` decodes the last twelve seconds again every three seconds, with a time for each word. `slideHint.ts` finds those words in the song on screen and says which slide is needed, early enough to press the key during the last line.
 
-- That slide gets a dashed outline in the slide list. Nothing is shown when the right words are already up.
-- Words that only another arrangement of the song has appear in a card. Clicking it opens that arrangement on that slide. This also works for three minutes after the operator has left the song.
+- That slide gets an outline in the AI colors in the slide list. Nothing is shown when the right words are already up.
+- Words that only another arrangement of the song has appear beside the AI button, like a Bible suggestion. Clicking it opens that arrangement on that slide. This also works for three minutes after the operator has left the song.
 - The next slide is marked when heard once; any other slide has to be heard twice.
 - Outputs only change when the operator clicks. Each suggestion is logged as `slide_suggestion`; `scripts/serviceReplay.md` explains how to compare them with the operator.
 

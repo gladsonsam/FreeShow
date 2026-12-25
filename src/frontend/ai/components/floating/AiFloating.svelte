@@ -3,16 +3,14 @@
     import { detectionState, liveDetectionState } from "../../stt/detectionState"
     import { videoPlaybackPriority } from "../../../audio/playbackPriority"
     import { LiveListeningSession } from "../../stt/liveListeningSession"
-    import { autoLyricsController } from "../../../audio/lyrics/autoLyricsController"
-    import { songRecognition, songRecognitionController } from "../../../audio/lyrics/songRecognitionController"
+    import { songRecognitionController } from "../../../audio/lyrics/songRecognitionController"
     import SongSuggestions from "../../../components/main/popups/SongSuggestions.svelte"
     import { onDestroy } from "svelte"
     import { fade } from "svelte/transition"
     import Icon from "../../../components/helpers/Icon.svelte"
     import MaterialButton from "../../../components/inputs/MaterialButton.svelte"
-    import { openShow } from "../../../components/helpers/show"
     import Tabs from "../../../components/main/Tabs.svelte"
-    import { activePage, activePopup, activeTriggerFunction, ai, aiSmartAction, aiSttStatus, autoLyrics, language, mediaDownloads, popupData, settingsTab, showsCache, special, sttTempDisabled, sttTranscript } from "../../../stores"
+    import { activePage, activePopup, activeTriggerFunction, ai, aiSmartAction, aiSttStatus, autoLyrics, language, mediaDownloads, popupData, settingsTab, special, sttTempDisabled, sttTranscript } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import { audioLevelStore, resolveSttEngine, SpeechToText } from "../../stt/stt"
     import AiChat from "./AiChat.svelte"
@@ -33,6 +31,7 @@
     function toggleExpand() {
         // close any visible actions
         aiSmartAction.set(null)
+        songRecognitionController.dismissHint()
 
         setTimeout(() => (isOpen = !isOpen))
     }
@@ -155,11 +154,6 @@
     $: quiet = !!$ai.quiet
     $: if (quiet && isOpen) isOpen = false
 
-    $: suggestedSong = $special.autoLyrics?.recognizeSongs && !quiet ? $songRecognition.candidates[0] : null
-
-    // Hints for the arrangement on screen are marked in the slide list instead.
-    $: missingSlide = $special.autoLyrics?.recognizeSongs && !quiet && $songRecognition.hint?.otherLayout ? $songRecognition.hint : null
-
     // AUTO LYRICS BADGE (shares this circle instead of its own pill)
     $: lyricsEnabled = !!$special.autoLyrics?.enabled
     $: lyricsError = lyricsEnabled && $autoLyrics.status === "error"
@@ -179,13 +173,6 @@
           ? `${lyricsFollow.songName || ""}\n${translateText(`settings.auto_lyrics_follow_${lyricsFollow.state}`)}${lyricsFollow.state === "learning" ? ` · ${formatLyricsTime(lyricsFollow.passSeconds || 0)}` : lyricsFollow.state === "following" || lyricsFollow.state === "lost" ? ` · ${translateText("settings.auto_lyrics_slide")} ${lyricsFollow.slideIndex + 1}/${lyricsFollow.slideCount} · ${lyricsFollow.confidence}%` : ""}${lyricsFollow.held ? `\n${translateText("settings.auto_lyrics_holding")}` : ""}`
           : translateText("settings.auto_lyrics_waiting_song")
 
-    function openSuggestedSong() {
-        if (!suggestedSong) return
-        openShow(suggestedSong.id)
-        activePage.set("show")
-        songRecognitionController.opened(suggestedSong.id)
-    }
-
     function openLyricsPopup(e: MouseEvent) {
         e.stopPropagation()
         popupData.set({})
@@ -204,24 +191,6 @@
 {/if}
 
 <div class="speech-widget {isOpen ? 'is-open' : 'is-closed'}" class:quiet>
-    {#if !isOpen && missingSlide}
-        <div class="live-song-preview" aria-live="polite">
-            <button class="open" on:click={() => autoLyricsController.showSuggestedSlide()}>
-                <span>{$showsCache[missingSlide.showId]?.name || ""} · {$showsCache[missingSlide.showId]?.layouts?.[missingSlide.layoutId]?.name || ""}</span>
-                <strong class="lyrics">{missingSlide.text}</strong>
-                <span>{translateText("settings.auto_lyrics_missing_slide")}</span>
-            </button>
-            <MaterialButton icon="close" title="actions.close" style="padding: 8px;" on:click={() => songRecognitionController.dismissHint()} />
-        </div>
-    {:else if !isOpen && suggestedSong}
-        <div class="live-song-preview" aria-live="polite">
-            <button class="open" on:click={openSuggestedSong}>
-                <span>{translateText("settings.auto_lyrics_suggested_song")}</span>
-                <strong>{suggestedSong.title}</strong>
-            </button>
-            <MaterialButton icon="close" title="actions.close" style="padding: 8px;" on:click={() => songRecognitionController.dismiss(suggestedSong.id)} />
-        </div>
-    {/if}
     {#if showLyricsBadge}
         <button class="lyrics-badge state-{lyricsFollow?.state || 'idle'}" class:error={lyricsError} title={lyricsTitle} on:click={openLyricsPopup} aria-label="Auto Lyrics">
             <Icon id="lyrics" size={0.85} white />
@@ -292,48 +261,8 @@
     }
 
     /* auto-lyrics status badge sharing the STT circle (no separate pill) */
-    .live-song-preview {
-        position: absolute;
-        right: 0;
-        bottom: 88px;
-        width: 300px;
-        max-width: calc(100vw - 90px);
-        display: flex;
-        align-items: center;
-        text-align: left;
-        white-space: normal;
-        overflow-wrap: anywhere;
-        color: var(--text);
-        background: var(--primary);
-        border: 1px solid var(--secondary);
-        border-radius: 12px;
-        box-shadow: 0 6px 22px rgb(0 0 0 / 0.3);
-    }
-    .live-song-preview .open {
-        flex: 1;
-        min-width: 0;
-        display: grid;
-        gap: 5px;
-        padding: 12px 16px;
-        text-align: left;
-        font: inherit;
-        color: inherit;
-        background: none;
-        border: none;
-        cursor: pointer;
-    }
     .speech-widget.quiet {
         display: none;
-    }
-    .live-song-preview span {
-        font-size: 0.8em;
-        opacity: 0.75;
-    }
-    .live-song-preview .lyrics {
-        white-space: pre-line;
-    }
-    .live-song-preview:hover {
-        border-color: var(--text);
     }
     .lyrics-badge {
         position: absolute;
