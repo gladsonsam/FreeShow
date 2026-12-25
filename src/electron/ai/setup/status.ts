@@ -12,7 +12,7 @@ export async function aiGetModelStatus(data?: { engineId?: string; modelId?: str
     const status: Record<string, EngineStatus> = {}
     const { engineId: id, modelId = "", customPath } = data || {}
 
-    if (id === "lyrics-whisper" || id === "parakeet") status[id] = await LocalModelManager.getStatus(id)
+    if (id === "lyrics-whisper" || id === "parakeet" || id === "lyrics-follower") status[id] = await LocalModelManager.getStatus(id)
 
     if (!id || id === "nemotron") status.nemotron = await LocalModelManager.getStatus("nemotron", modelId, customPath)
 

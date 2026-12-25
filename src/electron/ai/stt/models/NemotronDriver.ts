@@ -11,7 +11,7 @@ const NEMOTRON_FILES = {
     vad: "silero_vad.onnx"
 } as const
 
-export type NemotronWorkerRequest = { type: "start"; engine?: "nemotron" | "whisper" | "parakeet"; language?: string; decodeLanguage?: string; modelDir?: string; runtimeDir?: string } | { type: "audio"; data: Uint8Array; skippedSamples?: number } | { type: "stop" }
+export type NemotronWorkerRequest = { type: "start"; engine?: "nemotron" | "whisper" | "parakeet" | "lyrics"; language?: string; decodeLanguage?: string; modelDir?: string; runtimeDir?: string } | { type: "follow"; follow: boolean } | { type: "audio"; data: Uint8Array; skippedSamples?: number } | { type: "stop" }
 export type NemotronWorkerResponse = { type: "ready" } | { type: "segment"; segment: TranscriberSegment } | { type: "interim"; text: string } | { type: "window"; window: HeardWindow } | { type: "error"; message: string } | { type: "stopped" } | { type: "alive" } | { type: "audio-ready" }
 
 const SAMPLE_RATE = 16000

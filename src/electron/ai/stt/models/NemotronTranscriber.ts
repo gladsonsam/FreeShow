@@ -2,17 +2,20 @@ import path from "path"
 import { LiveAudioQueue } from "../liveAudioQueue"
 import type { SttEngineOptions } from "../../../../types/ai/AiSettings"
 import { LocalModelManager } from "../../setup/LocalModelManager"
+import { ensureOnnxRuntime, isOnnxRuntimeReady } from "../../setup/onnxruntime"
 import { ensureSherpaRuntime, getSherpaWorkerEnv, isSherpaRuntimeReady } from "../../setup/sherpa-onnx"
 import { NemotronSetupManager } from "../../setup/models/nemotron"
+import { LyricsFollowerSetupManager } from "../../setup/models/lyricsFollower"
 import { LyricsWhisperSetupManager } from "../../setup/models/lyricsWhisper"
 import { ParakeetSetupManager } from "../../setup/models/parakeet"
 import type { HeardWindow, TranscriberSegment } from "../sttHelper"
-import { type NemotronWorkerRequest, type NemotronWorkerResponse } from "./nemotronWorker"
+import type { NemotronWorkerRequest, NemotronWorkerResponse } from "./nemotronWorker"
 
 const ENGINES = {
     nemotron: { id: "nemotron", setup: NemotronSetupManager },
     whisper: { id: "lyrics-whisper", setup: LyricsWhisperSetupManager },
-    parakeet: { id: "parakeet", setup: ParakeetSetupManager }
+    parakeet: { id: "parakeet", setup: ParakeetSetupManager },
+    lyrics: { id: "lyrics-follower", setup: LyricsFollowerSetupManager }
 }
 
 const WORKER_START_TIMEOUT = 30000
@@ -38,6 +41,7 @@ export class NemotronTranscriber {
     private restarting = false
     private modelDir = ""
     private runtimeDir = ""
+    private following = false
     private audioQueue = new LiveAudioQueue((data, skippedSamples) => {
         if (this.child) this.post(this.child, { type: "audio", data, skippedSamples })
     })
@@ -58,8 +62,11 @@ export class NemotronTranscriber {
 
     async start() {
         this.modelDir = LocalModelManager.getModelDir(ENGINES[this.engine].id)
-        this.runtimeDir = LocalModelManager.getEngineDir("sherpa-onnx")
-        if (!isSherpaRuntimeReady(this.runtimeDir)) await ensureSherpaRuntime(this.runtimeDir, ENGINES[this.engine].setup.getDownloadManager())
+        this.runtimeDir = LocalModelManager.getEngineDir(this.engine === "lyrics" ? "onnxruntime" : "sherpa-onnx")
+        const isLyrics = this.engine === "lyrics"
+        if (!(isLyrics ? isOnnxRuntimeReady : isSherpaRuntimeReady)(this.runtimeDir)) {
+            await (isLyrics ? ensureOnnxRuntime : ensureSherpaRuntime)(this.runtimeDir, ENGINES[this.engine].setup.getDownloadManager())
+        }
         if (this.stopped) return false
         if (await this.startWorker()) return true
         if (this.stopped) return false
@@ -110,12 +117,18 @@ export class NemotronTranscriber {
         return false
     }
 
+    // lyrics engine only: whether there is a song to follow
+    follow(following: boolean) {
+        this.following = following
+        if (this.child) this.post(this.child, { type: "follow", follow: following })
+    }
+
     private async startWorker(): Promise<boolean> {
         let child: Electron.UtilityProcess
         try {
             const { utilityProcess } = require("electron") as typeof import("electron")
             if (!utilityProcess?.fork) return false
-            child = utilityProcess.fork(path.join(__dirname, "./nemotronWorker.js"), [], { serviceName: "FreeShow AI transcription", env: getSherpaWorkerEnv(this.runtimeDir) })
+            child = utilityProcess.fork(path.join(__dirname, "./nemotronWorker.js"), [], { serviceName: "FreeShow AI transcription", env: this.engine === "lyrics" ? process.env : getSherpaWorkerEnv(this.runtimeDir) })
         } catch (err) {
             console.error("[nemotron] Could not spawn the decode process:", err)
             return false
@@ -138,6 +151,7 @@ export class NemotronTranscriber {
         })
 
         this.post(child, { type: "start", engine: this.engine, language: this.options.language || "en", decodeLanguage: this.options.language, modelDir: this.modelDir, runtimeDir: this.runtimeDir })
+        if (this.following) this.post(child, { type: "follow", follow: true })
 
         const ok = await new Promise<boolean>((resolve) => {
             const timer = setTimeout(

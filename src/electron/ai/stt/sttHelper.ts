@@ -16,8 +16,15 @@ export interface HeardWord {
 // The last few seconds as heard now. Windows overlap, and their newest words may still change.
 export interface HeardWindow {
     words: HeardWord[]
+    letters?: HeardLetters // from the lyrics model, which gives no words
     startMs: number
     endMs: number
+    latencyMs?: number // from the last sound to this answer, when measured
+}
+// How much less likely each letter was than the best one, per 20 ms frame, in steps of 0.05.
+export interface HeardLetters {
+    alphabet: string[] // the first is silence, the second a space
+    costs: Uint8Array // one row of the alphabet per frame
 }
 
 export interface TranscriptionDriver {

@@ -18,7 +18,7 @@ export async function aiHandleLocalSetup(data: AiSetupOptions): Promise<boolean>
     return actions[action]?.() ?? false
 }
 
-const SPEECH_MODELS = ["nemotron", "lyrics-whisper", "parakeet"]
+const SPEECH_MODELS = ["nemotron", "lyrics-whisper", "parakeet", "lyrics-follower"]
 const BIN_DIR = path.join(app.getPath("userData"), "bin")
 
 export class LocalModelManager {
@@ -26,6 +26,7 @@ export class LocalModelManager {
         // require lazily to avoid circular imports when models import these helpers
         if (engineId === "lyrics-whisper") return require("./models/lyricsWhisper").LyricsWhisperSetupManager
         if (engineId === "parakeet") return require("./models/parakeet").ParakeetSetupManager
+        if (engineId === "lyrics-follower") return require("./models/lyricsFollower").LyricsFollowerSetupManager
         if (engineId === "nemotron") return require("./models/nemotron").NemotronSetupManager
         return null
     }
@@ -113,7 +114,7 @@ export class LocalModelManager {
     static deleteModel = (engineId: string, modelId: string) => this.removePath(this.getModelPath(engineId, modelId))
     static deleteEngine = (engineId: string) => this.removePath(this.getEngineDir(engineId), true)
 
-    private static ENGINES = [...SPEECH_MODELS, "sherpa-onnx"]
+    private static ENGINES = [...SPEECH_MODELS, "sherpa-onnx", "onnxruntime"]
     static async getDownloadedBinFiles() {
         const files = this.ENGINES.map((engineFolder) => {
             const filePath = path.join(BIN_DIR, engineFolder)

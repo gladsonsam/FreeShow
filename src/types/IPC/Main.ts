@@ -208,6 +208,7 @@ export enum Main {
     AI_GET_BIN = "AI_GET_BIN",
     AI_LISTEN_START = "AI_LISTEN_START",
     AI_LISTEN_STOP = "AI_LISTEN_STOP",
+    AI_FOLLOW_LYRICS = "AI_FOLLOW_LYRICS",
     AI_AUDIO_DATA = "AI_AUDIO_DATA",
     AI_GET_STATUS = "AI_GET_STATUS",
     AI_SETUP = "AI_SETUP",
@@ -335,6 +336,7 @@ export interface MainSendPayloads {
     [Main.AI_GET_MODELS]: { providerId: AIProviderId }
     [Main.AI_LISTEN_START]: { engine: string; engineOptions: SttEngineOptions }
     [Main.AI_LISTEN_STOP]: { discard?: boolean } | undefined
+    [Main.AI_FOLLOW_LYRICS]: { follow: boolean }
     [Main.AI_AUDIO_DATA]: { buffer: Uint8Array }
     [Main.AI_GET_STATUS]: { engineId?: string; modelId?: string; customPath?: string } | undefined
     [Main.AI_SETUP]: AiSetupOptions

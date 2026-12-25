@@ -5,12 +5,14 @@ vi.mock("./songRecognition.worker?worker&inline", () => ({
         return new Worker("fixture")
     }
 }))
+vi.mock("../../IPC/main", () => ({ sendMain: vi.fn() }))
 vi.mock("../../training/events", () => ({ logTrainingEvent: vi.fn() }))
 vi.mock("../../stores", async () => {
     const { writable } = await import("svelte/store")
     return { activeProject: writable(null), outputs: writable({}), projects: writable({}), showsCache: writable({}), ai: writable({ enabled: true }), aiSttStatus: writable({ state: "listening" }), sttTempDisabled: writable(false), categories: writable({}), shows: writable({}), textCache: writable({}) }
 })
 import { activeProject, outputs, projects, ai, aiSttStatus, categories, shows, showsCache, sttTempDisabled, textCache } from "../../stores"
+import { sendMain } from "../../IPC/main"
 import { logTrainingEvent } from "../../training/events"
 import { songRecognition, songRecognitionController } from "./songRecognitionController"
 class FakeWorker {
@@ -43,12 +45,12 @@ const sent = (worker: FakeWorker, type: string) => worker.messages.filter((messa
 function result(worker: FakeWorker, message = sent(worker, "query").at(-1)) {
     worker.reply({ type: "result", revision: message.revision, request: message.request, advice: { reason: "suggested", suggestion: { id: "song", title: "Song", excerpt: "Words", score: 0.8 }, predicted: null, top: null } })
 }
-const project = (index: number) =>
+const project = (index: number, id = "song") =>
     outputs.set({
         main: {
             enabled: true,
             active: true,
-            out: { slide: { id: "song", layout: "layout", index } }
+            out: { slide: { id, layout: "layout", index } }
         }
     } as any)
 describe("song recognition worker lifecycle", () => {
@@ -216,5 +218,39 @@ describe("song recognition worker lifecycle", () => {
         expect(worker.terminated).toBe(true)
         expect(get(songRecognition).status).toBe("off")
         expect(get(songRecognition).candidates).toEqual([])
+    })
+    it("listens for letters only while a song is on screen", () => {
+        const show = { settings: { activeLayout: "layout" }, slides: {}, layouts: { layout: { slides: [] } } }
+        showsCache.set({ song: show, sermon: show } as any)
+        ready()
+        vi.mocked(sendMain).mockClear()
+        project(0, "sermon")
+        expect(sendMain).not.toHaveBeenCalled()
+        project(0)
+        project(1)
+        outputs.set({})
+        expect(vi.mocked(sendMain).mock.calls.map(([, data]) => data)).toEqual([{ follow: true }, { follow: false }])
+    })
+    it("answers letters before words, and keeps the followed mark when words say nothing", () => {
+        showsCache.set({ song: { settings: { activeLayout: "layout" }, slides: {}, layouts: { layout: { slides: [] } } } } as any)
+        project(0)
+        const worker = ready()
+        songRecognitionController.receiveWindow({ words: [{ text: "He", atMs: 100 }], startMs: 0, endMs: 3000 })
+        songRecognitionController.receiveWindow({ words: [], letters: { alphabet: [], costs: new Uint8Array() }, startMs: 0, endMs: 4000, latencyMs: 700 })
+        const words = sent(worker, "query").at(-1)
+        worker.reply({ type: "result", revision: words.revision, request: words.request, advice: null })
+        const letters = sent(worker, "query").at(-1)
+        expect(letters).toMatchObject({ letters: {}, endMs: 4000, latencyMs: 1000 })
+        const hint = { showId: "song", layoutId: "layout", index: 1, text: "Next", otherLayout: false }
+        worker.reply({ type: "result", revision: letters.revision, request: letters.request, advice: null, hint, followed: true })
+        expect(get(songRecognition).hint).toEqual(hint)
+        songRecognitionController.receiveWindow({ words: [], startMs: 0, endMs: 6000 })
+        const quiet = sent(worker, "query").at(-1)
+        worker.reply({ type: "result", revision: quiet.revision, request: quiet.request, advice: null })
+        expect(get(songRecognition).hint).toEqual(hint)
+        songRecognitionController.receiveWindow({ words: [], letters: { alphabet: [], costs: new Uint8Array() }, startMs: 0, endMs: 6000 })
+        const cleared = sent(worker, "query").at(-1)
+        worker.reply({ type: "result", revision: cleared.revision, request: cleared.request, advice: null, hint: null, followed: true })
+        expect(get(songRecognition).hint).toBeNull()
     })
 })

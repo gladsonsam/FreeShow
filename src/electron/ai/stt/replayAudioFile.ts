@@ -2,6 +2,7 @@
 // model downloads, enhancement, cached transcripts, or whole-file lookahead in recognition.
 import { spawn } from "node:child_process"
 import { setImmediate as yieldTurn } from "node:timers/promises"
+import { LyricsDriver } from "./models/LyricsDriver"
 import { NemotronDriver } from "./models/NemotronDriver"
 import { ParakeetDriver } from "./models/ParakeetDriver"
 import { WhisperLyricsDriver } from "./models/WhisperLyricsDriver"
@@ -9,14 +10,15 @@ import type { HeardWindow, TranscriberSegment } from "./sttHelper"
 export interface AudioReplayOptions {
     file: string
     modelDir: string
+    runtimeDir?: string
     ffmpeg?: string
     language?: string
     fromMs?: number
     toMs?: number
     signal?: AbortSignal
     onSegment: (segment: TranscriberSegment, processedMs: number) => void
-    onWindow?: (window: HeardWindow) => void // parakeet only
-    engine?: "nemotron" | "whisper" | "parakeet"
+    onWindow?: (window: HeardWindow) => void // parakeet and lyrics only
+    engine?: "nemotron" | "whisper" | "parakeet" | "lyrics"
     onProgress?: (processedMs: number) => void
 }
 export async function replayAudioFile(options: AudioReplayOptions) {
@@ -24,6 +26,7 @@ export async function replayAudioFile(options: AudioReplayOptions) {
     let driverError = ""
     const optionsForDriver = {
         modelDir: options.modelDir,
+        runtimeDir: options.runtimeDir,
         language: options.language || "en",
         decodeLanguage: options.language || "en",
         onSegment: (segment: TranscriberSegment) => options.onSegment(segment, processedMs),
@@ -31,9 +34,10 @@ export async function replayAudioFile(options: AudioReplayOptions) {
             driverError = error
         }
     }
-    const Driver = { nemotron: NemotronDriver, whisper: WhisperLyricsDriver, parakeet: ParakeetDriver }[options.engine || "nemotron"]
+    const Driver = { nemotron: NemotronDriver, whisper: WhisperLyricsDriver, parakeet: ParakeetDriver, lyrics: LyricsDriver }[options.engine || "nemotron"]
     const driver = new Driver({ ...optionsForDriver, onWindow: options.onWindow })
     await driver.start()
+    if (driver instanceof LyricsDriver) driver.follow(true)
     const process = spawn(options.ffmpeg || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", ...(options.fromMs ? ["-ss", String(options.fromMs / 1000)] : []), ...(options.toMs ? ["-t", String((options.toMs - (options.fromMs || 0)) / 1000)] : []), "-i", options.file, "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
     let stderr = ""
     process.stderr.on("data", (data) => {
@@ -59,6 +63,7 @@ export async function replayAudioFile(options: AudioReplayOptions) {
                 remainder = remainder.subarray(3200)
                 processedMs += 100
                 driver.pushAudio(block)
+                if (driver instanceof LyricsDriver) await driver.settled()
                 if (driverError) throw new Error(driverError)
                 if (++blocks % 10 === 0) options.onProgress?.(processedMs)
                 await yieldTurn()

@@ -1,9 +1,12 @@
 import { get, writable, type Unsubscriber } from "svelte/store"
 import SongRecognitionWorker from "./songRecognition.worker?worker&inline"
+import { Main } from "../../../types/IPC/Main"
+import { sendMain } from "../../IPC/main"
 import { ai, aiSttStatus, activeProject, categories, outputs, projects, shows, showsCache, sttTempDisabled, textCache } from "../../stores"
 import { logTrainingEvent } from "../../training/events"
 import { getActiveLyricsOutput } from "./activeOutput"
 import { lyricSlides } from "./lyricSlides"
+import type { HeardLetters } from "./lyricFollower"
 import { slidesOnlyIn, type HeardWord, type HintSong, type SlideHint } from "./slideHint"
 import type { Advice, AdvisorDocument } from "./songAdvisor"
 import type { LyricCandidate } from "./songRecognition"
@@ -12,8 +15,18 @@ const SUGGESTION_MS = 25000
 const STALE_MS = 12000
 const DEFAULT_LATENCY_MS = 5000
 const WINDOW_LATENCY_MS = 2000
+const CAPTURE_LATENCY_MS = 300 // microphone to recognizer, and back to the screen
 
 export const songRecognition = writable<{ status: "off" | "indexing" | "listening" | "error"; count: number; candidates: LyricCandidate[]; hint: SlideHint | null }>({ status: "off", count: 0, candidates: [], hint: null })
+interface Heard {
+    text: string
+    words?: HeardWord[]
+    letters?: HeardLetters
+    startMs?: number
+    endMs: number
+    latencyMs: number
+    at: number
+}
 class SongRecognitionController {
     private worker: Worker | null = null
     private subscriptions: Unsubscriber[] = []
@@ -37,14 +50,9 @@ class SongRecognitionController {
     private ready = false
     private busy = false
     private dirty = true
-    private pending: {
-        text: string
-        words?: HeardWord[]
-        startMs?: number
-        endMs: number
-        latencyMs: number
-        at: number
-    } | null = null
+    private following = false
+    private pending: Heard | null = null // only the newest of each counts
+    private pendingLetters: Heard | null = null
     configure(enabled: boolean) {
         if (enabled === !!this.worker) return
         this.stop()
@@ -67,7 +75,7 @@ class SongRecognitionController {
                     if (message.request === this.request && this.canListen()) {
                         if (message.advice) this.take(message.advice)
                         // an answer about the previous slide would point at the one just chosen
-                        if (message.request > this.movedAt) this.takeHint(message.hint || null)
+                        if (message.request > this.movedAt && message.hint !== undefined) this.takeHint(message.hint, message.followed)
                     }
                 }
                 this.flush()
@@ -111,7 +119,13 @@ class SongRecognitionController {
         this.listen(part.text.trim(), part.startMs, part.endMs ?? Date.now())
     }
     // The last seconds as heard now, several times per slide.
-    receiveWindow({ words, startMs, endMs }: { words: HeardWord[]; startMs: number; endMs: number }) {
+    receiveWindow({ words, letters, startMs, endMs, latencyMs }: { words: HeardWord[]; letters?: HeardLetters; startMs: number; endMs: number; latencyMs?: number }) {
+        if (letters) {
+            if (!this.worker || !this.canListen()) return
+            this.pendingLetters = { text: "", letters, startMs, endMs, latencyMs: Math.min(STALE_MS, (latencyMs || 0) + CAPTURE_LATENCY_MS), at: Date.now() }
+            this.flush()
+            return
+        }
         this.windowed = true
         this.listen(words.map((word) => word.text).join(" "), startMs, endMs, words)
     }
@@ -162,13 +176,13 @@ class SongRecognitionController {
         this.dismissedHint = hint?.text || ""
         this.setHint(null, "dismissed")
     }
-    private takeHint(hint: SlideHint | null) {
+    private takeHint(hint: SlideHint | null, followed = false) {
         if (Date.now() - this.queryAt > STALE_MS) return
         const shown = get(songRecognition).hint
         // One that has to be read and clicked stays up while some words are missed.
         if (!hint && shown?.otherLayout) return
         // A few misheard words should not make the mark blink.
-        const firstMiss = !hint && !!shown && !this.hintMissed
+        const firstMiss = !followed && !hint && !!shown && !this.hintMissed
         this.hintMissed = firstMiss
         if (firstMiss) return
         if (hint && (hint.text === this.dismissedHint || !get(shows)[hint.showId])) return
@@ -200,8 +214,9 @@ class SongRecognitionController {
                     .map((id) => lyricSlides(show, id)),
                 slides
             )
-            live = { id: slide.id, layoutId, index: slide.index ?? 0, slides, others }
+            live = { id: slide.id, layoutId, index: slide.index ?? 0, isLyrics: this.isSong(slide.id), slides, others }
         }
+        this.follow(!!live?.isLyrics)
         const key = JSON.stringify(live)
         if (key === this.liveKey) return
         this.liveKey = key
@@ -215,6 +230,17 @@ class SongRecognitionController {
         const suggested = get(songRecognition).candidates[0]
         if (suggested && live?.id === suggested.id) this.respond("shown", suggested.id)
     }
+    private isSong(id: string) {
+        const show = get(shows)[id]
+        const category = get(categories)[show?.category || ""]
+        return !!show && !category?.isArchive && (show.category === "song" || category?.icon === "song")
+    }
+    // Listening letter by letter is heavy work, so only while there are lyrics to compare with.
+    private follow(following: boolean) {
+        if (following === this.following) return
+        this.following = following
+        sendMain(Main.AI_FOLLOW_LYRICS, { follow: following })
+    }
     private canListen() {
         return get(ai).enabled && !get(sttTempDisabled) && get(aiSttStatus).state === "listening"
     }
@@ -222,12 +248,10 @@ class SongRecognitionController {
         if (!this.worker || this.busy || this.indexTimer) return
         if (this.dirty) {
             this.dirty = false
-            const allShows = get(shows),
-                allCategories = get(categories)
+            const allShows = get(shows)
             const documents: AdvisorDocument[] = Object.entries(get(textCache)).flatMap(([id, text]) => {
                 const show = allShows[id]
-                const category = show && allCategories[show.category || ""]
-                if (!show || category?.isArchive || (show.category !== "song" && category?.icon !== "song") || typeof text !== "string" || !text.trim()) return []
+                if (!show || !this.isSong(id) || typeof text !== "string" || !text.trim()) return []
                 return [{ id, title: show.name, text, used: show.timestamps?.used || 0 }]
             })
             const preferredIds = (get(projects)[get(activeProject) || ""]?.shows || [])
@@ -247,10 +271,12 @@ class SongRecognitionController {
             this.worker.postMessage({ type: "index", documents, preferredIds, revision: this.revision })
             return
         }
-        if (!this.ready || !this.pending || !this.canListen()) return
-        const { at, ...segment } = this.pending
-        this.pending = null
-        if (Date.now() - at >= STALE_MS) return
+        const heard = this.pendingLetters || this.pending
+        if (!this.ready || !heard || !this.canListen()) return
+        const { at, ...segment } = heard
+        if (heard === this.pendingLetters) this.pendingLetters = null
+        else this.pending = null
+        if (Date.now() - at >= STALE_MS) return this.flush()
         this.queryAt = at
         this.queryEnd = segment.endMs
         this.busy = true
@@ -268,6 +294,7 @@ class SongRecognitionController {
         this.audioOrigin = null
         this.worker?.postMessage({ type: "reset" })
         this.pending = null
+        this.pendingLetters = null
         this.windowed = false
         this.request++
         this.clearCandidates()
@@ -287,6 +314,7 @@ class SongRecognitionController {
         this.documents = null
         this.liveKey = ""
         this.liveSlideKey = ""
+        this.follow(false)
         this.preferredIds = []
         this.ready = false
         this.busy = false
