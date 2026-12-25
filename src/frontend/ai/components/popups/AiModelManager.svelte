@@ -5,6 +5,7 @@
     import Link from "../../../components/inputs/Link.svelte"
     import MaterialButton from "../../../components/inputs/MaterialButton.svelte"
     import MaterialDropdown from "../../../components/inputs/MaterialDropdown.svelte"
+    import Tip from "../../../components/main/Tip.svelte"
     import { ai, popupData } from "../../../stores"
     import { resolveSttEngine } from "../../stt/stt"
     import LlmFiles from "./LlmFiles.svelte"
@@ -67,6 +68,11 @@
         <NemotronOptions />
     {:else}
         {#key selectedSttEngine}<NemotronOptions engine={selectedSttEngine} />{/key}
+        {#if selectedSttEngine === "parakeet"}
+            <HRule title="ai.lyrics_follower" />
+            <NemotronOptions engine="lyrics-follower" />
+            <Tip type="info" value="ai.lyrics_follower_tip" />
+        {/if}
     {/if}
 {/if}
 

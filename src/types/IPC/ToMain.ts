@@ -81,7 +81,7 @@ export interface ToMainSendPayloads {
     [ToMain.RECEIVE_MIDI2]: { id: string; values: any; type: "noteon" | "noteoff" | "control" }
     // AI
     [ToMain.AI_STATUS]: { state: "listening" | "stopped" | "error"; message?: string }
-    [ToMain.AI_HEARD]: { words: { text: string; atMs: number }[]; startMs: number; endMs: number }
+    [ToMain.AI_HEARD]: { words: { text: string; atMs: number }[]; letters?: { alphabet: string[]; costs: Uint8Array }; startMs: number; endMs: number; latencyMs?: number }
     [ToMain.AI_TRANSCRIPT]: { text: string; interim?: boolean; startMs?: number; endMs?: number; language?: string; music?: boolean; utteranceEnd?: boolean; confidence?: number; glue?: boolean }
     [ToMain.HID_DATA]: { path?: string; data: number[] }
 }

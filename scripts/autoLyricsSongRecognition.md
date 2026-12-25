@@ -48,6 +48,27 @@ With the Parakeet model (NVIDIA Parakeet TDT 0.6b v2, English only), `ParakeetDr
 
 The constants were tuned on one service (11 December 2026) and then checked on two others.
 
+### Following the lyrics letter by letter
+
+With the optional lyrics follower installed (Settings, Smart, speech model setup), slides come from a second model that never writes words down. `LyricsDriver.ts` runs `w2v-bert-2.0-music-lyrics-ctc` (MIT), trained on singing over full bands, on the last eight seconds every two seconds while a song is on screen. It gives the likelihood of every letter in every 20 ms. `lyricFollower.ts` compares those with the lyrics of the song that is up:
+
+- Every letter of the song has a probability of being the one sung now. New sound moves it along; the end of a slide usually leads to the next one, but may repeat or jump. A slide change by the operator moves it too, without overruling what is heard.
+- From the singing pace it works out when the next slide is needed, so a result that is two seconds late does little harm.
+- Each window is also scored as a whole, per letter heard. Talking, or another song than the one on screen, fits badly, and then nothing is marked.
+
+It runs in its own process, because on Windows its runtime shares a library name with sherpa-onnx. Parakeet keeps listening for songs and Bible references, and takes over slide suggestions when the follower has been silent for ten seconds.
+
+Its constants were chosen on 4 and 11 December 2026. Changes marked in time by the strict count in `scripts/serviceReplay.md`:
+
+| Recording                        | Next slide after a fixed time | Words (Parakeet) | Letters  |
+| -------------------------------- | ----------------------------- | ---------------- | -------- |
+| 2 December, not looked at before | 20 of 42                      | 17 of 42         | 30 of 42 |
+| 25 December, not tuned on        | 6 of 21                       | 15 of 21         | 17 of 21 |
+| 4 December, tuned on             | 21 of 43                      | 23 of 43         | 34 of 43 |
+| 11 December, tuned on            | 13 of 40                      | 26 of 40         | 27 of 40 |
+
+What is left is mostly jumps back to an earlier slide, which nobody can hear before they are sung, and the operator trying several slides.
+
 **Quiet mode** (Settings, Smart) listens and logs but shows and presents nothing. Use it for a few services, then compare with `npm run test:service` (`scripts/serviceReplay.md`) before turning suggestions back on.
 
 Unicode normalization and word segmentation avoid an English-only index design. English singing is the initial acoustic evaluation target. The recognition engine language setting controls the recognizer; it does not establish quality across supported app languages.

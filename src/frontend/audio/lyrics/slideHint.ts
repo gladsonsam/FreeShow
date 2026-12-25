@@ -10,6 +10,7 @@ export interface HintSong {
     layoutId: string
     index: number // slide the audience sees
     slides: LyricSlide[] // the layout being shown
+    isLyrics?: boolean // in a song category, so worth following
     others?: LyricSlide[] // slides of the same song that only its other layouts have
 }
 export interface SlideHint {

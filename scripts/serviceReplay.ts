@@ -2,16 +2,19 @@
 // See scripts/serviceReplay.md.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
+import { deflateSync, inflateSync } from "node:zlib"
 import { replayAudioFile } from "../src/electron/ai/stt/replayAudioFile"
+import { LyricFollower, type HeardLetters } from "../src/frontend/audio/lyrics/lyricFollower"
 import { lyricSlides, type LyricSlide } from "../src/frontend/audio/lyrics/lyricSlides"
 import { SlideHinter, slidesOnlyIn, type HeardWord } from "../src/frontend/audio/lyrics/slideHint"
+import { lyricWords } from "../src/frontend/audio/lyrics/songRecognition"
 import { SongAdvisor, type AdvisorDocument } from "../src/frontend/audio/lyrics/songAdvisor"
 import { sameLyrics } from "../src/frontend/audio/lyrics/songVersions"
 
 const args = process.argv.slice(2)
 const engine = args.includes("--engine") ? args[args.indexOf("--engine") + 1] : "whisper"
 const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : "")
-const LATENCY_MS = Number(option("--latency") || (engine === "parakeet" ? 2000 : 3000))
+const LATENCY_MS = Number(option("--latency") || { parakeet: 2000, lyrics: 1000 }[engine] || 3000)
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, ""))
 const clock = (ms: number) => new Date(ms + 8 * 3600000).toISOString().slice(11, 19)
 // Windows paths come from the church PC; the audio may have been extracted to another format.
@@ -24,6 +27,7 @@ interface Segment {
     endMs: number
     seenUtc: number // when the operator could have seen a result
     words?: HeardWord[]
+    letters?: HeardLetters
 }
 interface Shown {
     utc: number
@@ -124,9 +128,10 @@ function loggedHints(rows: any[]) {
 }
 function replayHints(windows: Segment[], timeline: { utc: number; shown: Shown | null }[], shows: Map<string, any>) {
     const hinter = new SlideHinter()
+    const follower = new LyricFollower()
     const hints: Hint[] = []
     let position = 0
-    for (const { words, endMs, seenUtc } of windows) {
+    for (const { words, letters, endMs, seenUtc } of windows) {
         while (position < timeline.length && timeline[position].utc <= seenUtc) {
             const { shown, utc } = timeline[position++]
             const last = hints[hints.length - 1]
@@ -135,9 +140,11 @@ function replayHints(windows: Segment[], timeline: { utc: number; shown: Shown |
             const others = Object.keys(show?.layouts || {})
                 .filter((id) => id !== shown!.layoutId)
                 .map((id) => lyricSlides(show, id))
-            hinter.setSong(shown && { id: shown.id, layoutId: shown.layoutId, index: shown.index, slides: shown.slides, others: slidesOnlyIn(others, shown.slides) })
+            const song = shown && { id: shown.id, layoutId: shown.layoutId, index: shown.index, slides: shown.slides, others: slidesOnlyIn(others, shown.slides) }
+            hinter.setSong(song)
+            follower.setSong(song)
         }
-        const hint = hinter.receive(words || [], endMs + LATENCY_MS)
+        const hint = letters ? follower.receive(letters, endMs, endMs + LATENCY_MS) : hinter.receive(words || [], endMs + LATENCY_MS)
         const last = hints[hints.length - 1]
         if (hint && last && !last.to && last.id === hint.showId && last.text === plain(hint.text)) continue
         if (last && !last.to) last.to = seenUtc
@@ -150,7 +157,9 @@ function compareHints(hints: Hint[], timeline: { utc: number; shown: Shown | nul
     const words = (shown?: Shown | null) => plain(shown?.slides.find((slide) => slide.index === shown.index)?.text || "")
     const inside = hints.filter((hint) => hint.from >= start && hint.from <= end)
     const leads: number[] = []
-    let changes = 0
+    const used = new Set<Hint>()
+    let changes = 0,
+        timed = 0
     timeline.forEach(({ utc, shown }, i) => {
         const before = timeline[i - 1]?.shown
         const text = words(shown)
@@ -158,10 +167,63 @@ function compareHints(hints: Hint[], timeline: { utc: number; shown: Shown | nul
         changes++
         const hint = inside.filter((hint) => hint.id === shown.id && hint.text === text && hint.from <= utc + 1000 && hint.from > utc - 30000 && (hint.to || end) >= utc - 4000).pop()
         if (hint) leads.push((utc - hint.from) / 1000)
+        // Strictly: up when the operator pressed, and not so early that it says nothing. Marking
+        // the next slide a fixed time after every change would do well without this.
+        const ready = inside.filter((hint) => hint.id === shown.id && hint.text === text && hint.from <= utc + 1000 && hint.from > utc - 30000 && (hint.to || end) >= utc - 1500).pop()
+        if (!ready) return
+        used.add(ready)
+        if (utc - ready.from <= 8000) timed++
     })
+    const wrong = inside.filter((hint) => !used.has(hint))
+    const wrongSeconds = Math.round(wrong.reduce((sum, hint) => sum + (Math.min(hint.to || end, end) - hint.from) / 1000, 0))
     leads.sort((a, b) => a - b)
     const list = inside.map((hint) => ({ ...hint, followed: timeline.some(({ utc, shown }) => shown?.id === hint.id && words(shown) === hint.text && utc >= hint.from - 1000 && utc <= hint.from + 15000) }))
-    return { changes, hintedInTime: leads.length, medianLeadSeconds: leads[Math.floor(leads.length / 2)] ?? null, hints: list.length, followed: list.filter((hint) => hint.followed).length, otherLayout: list.filter((hint) => hint.otherLayout).length, list }
+    return { changes, timed, wrong: wrong.length, wrongSeconds, hintedInTime: leads.length, medianLeadSeconds: leads[Math.floor(leads.length / 2)] ?? null, hints: list.length, followed: list.filter((hint) => hint.followed).length, otherLayout: list.filter((hint) => hint.otherLayout).length, list }
+}
+
+// How well the model hears this congregation sing: words of each slide shown that were heard
+// while it was up, and words heard that are nowhere in the song. The band repeats and skips
+// lines, so compare models with these rather than reading them as accuracy.
+function compareLyrics(windows: Segment[], timeline: { utc: number; shown: Shown | null }[], end: number) {
+    // each word once, from the first window where it can no longer change
+    let settled = 0
+    const heard = windows.flatMap(({ words = [], endMs, seenUtc }) => {
+        const from = settled
+        settled = endMs - 3000
+        const offset = seenUtc - LATENCY_MS - endMs
+        return words.filter(({ atMs }) => atMs >= from && atMs < settled).flatMap(({ text, atMs }) => lyricWords(text).map((word) => ({ word, utc: atMs + offset })))
+    })
+    if (!heard.length) return null
+    const first = windows[0].seenUtc
+    let written = 0,
+        matched = 0,
+        during = 0,
+        foreign = 0
+    timeline.forEach(({ utc, shown }, i) => {
+        const until = timeline[i + 1]?.utc ?? end
+        const words = lyricWords(shown?.slides.find((slide) => slide.index === shown.index)?.text || "")
+        if (!shown || !words.length || until - utc < 5000 || utc < first || utc > end) return
+        written += words.length
+        matched += inOrder(
+            words,
+            heard.filter((word) => word.utc > utc - 5000 && word.utc < until + 5000).map(({ word }) => word)
+        )
+        if (until - utc > 60000) return // left up while somebody talks
+        const song = new Set(shown.slides.flatMap((slide) => lyricWords(slide.text)))
+        const now = heard.filter((word) => word.utc >= utc && word.utc < until)
+        during += now.length
+        foreign += now.filter(({ word }) => !song.has(word)).length
+    })
+    return { lyricWordsHeardPercent: Math.round((100 * matched) / written), wrongWordsPercent: Math.round((100 * foreign) / during) }
+}
+function inOrder(a: string[], b: string[]) {
+    let row = new Array(b.length + 1).fill(0)
+    for (const word of a) {
+        const next = [0]
+        for (let j = 1; j <= b.length; j++) next[j] = word === b[j - 1] ? row[j - 1] + 1 : Math.max(row[j], next[j - 1])
+        row = next
+    }
+    return row[b.length]
 }
 
 function loadLibrary(dir: string, before: number): AdvisorDocument[] {
@@ -178,17 +240,15 @@ function loadLibrary(dir: string, before: number): AdvisorDocument[] {
 }
 
 async function transcribe(audio: string, models: string, cache: string, fromMs: number, toMs: number) {
-    if (existsSync(cache))
-        return readLog(cache) as {
-            text: string
-            startMs: number
-            endMs: number
-            tookMs: number
-            words?: HeardWord[]
-        }[]
-    const segments: { text: string; startMs: number; endMs: number; tookMs: number; words?: HeardWord[] }[] = []
+    type Part = { text: string; startMs: number; endMs: number; words?: HeardWord[]; letters?: HeardLetters }
+    if (existsSync(cache)) {
+        const saved = readLog(cache)
+        const { alphabet } = saved[0]
+        return saved.map(({ costs, ...part }): Part => ({ ...part, letters: costs && { alphabet, costs: inflateSync(Buffer.from(costs, "base64")) } }))
+    }
+    const segments: (Part & { tookMs: number })[] = []
     let last = performance.now()
-    const add = (part: { text: string; startMs: number; endMs: number; words?: HeardWord[] }) => {
+    const add = (part: Part) => {
         segments.push({ ...part, startMs: part.startMs + fromMs, endMs: part.endMs + fromMs, tookMs: Math.round(performance.now() - last) })
         last = performance.now()
         if (segments.length % 10 === 0) console.error(`${Math.round(segments[segments.length - 1].endMs / 1000)}s transcribed`)
@@ -198,15 +258,16 @@ async function transcribe(audio: string, models: string, cache: string, fromMs: 
         fromMs,
         toMs,
         modelDir: models,
-        engine: engine as "whisper" | "parakeet",
+        runtimeDir: option("--runtime") && resolve(option("--runtime")),
+        engine: engine as "whisper" | "parakeet" | "lyrics",
         language: option("--language") || "en",
-        onWindow: ({ words, startMs, endMs }) => add({ text: words.map((word) => word.text).join(" "), startMs, endMs, words: words.map((word) => ({ ...word, atMs: word.atMs + fromMs })) }),
+        onWindow: ({ words, letters, startMs, endMs }) => add({ text: words.map((word) => word.text).join(" "), startMs, endMs, letters, words: words.map((word) => ({ ...word, atMs: word.atMs + fromMs })) }),
         onSegment: ({ text, startMs = 0, endMs = 0 }) => {
             if (engine === "whisper") add({ text, startMs, endMs })
         }
     })
     mkdirSync(dirname(cache), { recursive: true })
-    writeFileSync(cache, segments.map((segment) => JSON.stringify(segment)).join("\n") + "\n")
+    writeFileSync(cache, segments.map(({ letters, ...segment }, i) => JSON.stringify(letters ? { ...segment, costs: deflateSync(letters.costs).toString("base64"), alphabet: i ? undefined : letters.alphabet } : segment)).join("\n") + "\n")
     return segments
 }
 
@@ -238,6 +299,7 @@ async function main() {
     if (option("--before")) segments = segments.filter((segment) => segment.seenUtc <= at(option("--before")))
 
     const hints = option("--audio") ? replayHints(segments, timeline, loadShowFiles(option("--shows"))) : loggedHints(rows)
+    const lyrics = option("--audio") ? compareLyrics(segments, timeline, segments[segments.length - 1].seenUtc) : null
     // Overlapping windows say the same words again; the song matcher takes one every twelve seconds, as in the app.
     let advised = -Infinity
     segments = segments.filter((segment) => !segment.words || (segment.endMs - advised >= 11500 && ((advised = segment.endMs), true)))
@@ -330,6 +392,7 @@ async function main() {
         suggestions: { shown: suggestions.length, helpful: suggestions.filter((s) => s.verdict === "HELPFUL").length, unwanted: suggestions.filter((s) => s.verdict !== "HELPFUL").length },
         slides: { songMinutes: Math.round(songSeconds / 60), sameWordsAsOperatorPercent: percent(agreed, songSeconds), ifNeverAdvancedPercent: percent(firstSlideOnly, songSeconds), operatorChanges: changes, followed: lags.length, medianLagSeconds: lags[Math.floor(lags.length / 2)] ?? null, slowestTenthSeconds: lags[Math.floor(lags.length * 0.9)] ?? null },
         slideHints,
+        lyrics,
         scripture: { suggested: scripture.popups.length, shownByOperator: scripture.popups.filter((popup) => popup.shownByOperator).length, operatorPassages: scripture.passages.length, detected: scripture.passages.filter((passage) => passage.detected).length },
         reasons
     }

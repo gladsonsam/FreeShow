@@ -26,6 +26,10 @@ export class SpeechToText {
     private static trainingSamples = 0
     private static trainingAnchorAt = 0
     static sessionToken = 0
+    // Follows the lyrics on screen, next to the engine that hears words.
+    private static follower: NemotronTranscriber | null = null
+    private static followerStartMs: number | null = null // its clock starts later
+    private static following = false
     private static segmentListeners = new Set<SegmentListener>()
 
     static async listen(engine: string, options: SttEngineOptions): Promise<{ started: boolean; error?: string }> {
@@ -58,7 +62,45 @@ export class SpeechToText {
         if (token !== this.sessionToken) return { started: false }
 
         sendToMain(ToMain.AI_STATUS, { state: "listening" })
+        if (engine === "parakeet") void this.startFollower(token)
         return { started: true }
+    }
+
+    static followLyrics(follow: boolean) {
+        this.following = follow
+        this.follower?.follow(follow)
+    }
+
+    // Extra help: without it, or if it fails, everything else keeps working.
+    private static async startFollower(token: number) {
+        const { ready } = await LocalModelManager.getStatus("lyrics-follower")
+        if (!ready || token !== this.sessionToken) return
+
+        const failed = (message: string) => {
+            console.error("Lyrics follower stopped:", message)
+            TrainingCapture.event("lyrics_follower_error", { message: sanitizeError(message) })
+            if (this.follower === follower) this.follower = null
+            void follower.stop(true)
+        }
+        const onWindow = (window: HeardWindow) => {
+            const startedAt = this.followerStartMs
+            if (this.follower !== follower || startedAt === null) return
+            const endMs = window.endMs + startedAt
+            TrainingCapture.event("lyrics_heard", { endMs, latencyMs: window.latencyMs })
+            this.onWindow({ ...window, startMs: window.startMs + startedAt, endMs })
+        }
+        const follower = new NemotronTranscriber({}, () => {}, failed, undefined, "lyrics", onWindow)
+        try {
+            await follower.start()
+        } catch (err) {
+            return failed(String((err as Error)?.message || err))
+        }
+        if (token !== this.sessionToken) return void follower.stop(true)
+
+        this.followerStartMs = null
+        this.follower = follower
+        follower.follow(this.following)
+        TrainingCapture.event("lyrics_follower_start", { transcriptionSessionId: this.trainingSession })
     }
 
     static stop(discard = false) {
@@ -69,6 +111,8 @@ export class SpeechToText {
         this.sessionToken++
         const active = this.transcriberEngine
         this.transcriberEngine = null
+        void this.follower?.stop(true)
+        this.follower = null
         if (!active) return
 
         try {
@@ -95,6 +139,9 @@ export class SpeechToText {
             }
         }
         this.transcriberEngine?.pushAudio(buffer)
+        if (!this.follower) return
+        this.followerStartMs ??= (this.trainingSamples - Math.floor(buffer.byteLength / 2)) / 16
+        this.follower.pushAudio(buffer)
     }
 
     private static async createEngine(engine: string, options: SttEngineOptions): Promise<{ transcriber: SttEngine } | { error: string }> {

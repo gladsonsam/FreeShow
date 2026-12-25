@@ -1940,6 +1940,8 @@
         "microphone_input": "Microphone input",
         "system_microphone": "System default microphone",
         "manage_model": "Speech model setup",
+        "lyrics_follower": "Lyrics follower",
+        "lyrics_follower_tip": "Optional, about 700 MB. Follows the lyrics on screen while they are sung, for better slide suggestions. Needs a fast computer.",
         "model_ready": "Ready to use",
         "model_setup": "Set up a speech model",
         "detection_listening": "Listening",

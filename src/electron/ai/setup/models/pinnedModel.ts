@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { DownloadManager } from "../DownloadManager"
+import { ensureOnnxRuntime, isOnnxPlatformSupported, isOnnxRuntimeReady } from "../onnxruntime"
 import { ensureSherpaRuntime, isSherpaPlatformSupported, isSherpaRuntimeReady } from "../sherpa-onnx"
 
 interface PinnedFile {
@@ -8,17 +9,24 @@ interface PinnedFile {
     sha256: string
 }
 
+const RUNTIMES = {
+    "sherpa-onnx": { ensure: ensureSherpaRuntime, isReady: isSherpaRuntimeReady, isSupported: isSherpaPlatformSupported },
+    onnxruntime: { ensure: ensureOnnxRuntime, isReady: isOnnxRuntimeReady, isSupported: isOnnxPlatformSupported }
+}
+export type SpeechRuntime = keyof typeof RUNTIMES
+
 // A speech model downloaded from one fixed revision, with every file checked.
-export function pinnedModelSetup(id: string, name: string, url: string, files: PinnedFile[]) {
+export function pinnedModelSetup(id: string, name: string, url: string, files: PinnedFile[], runtimeName: SpeechRuntime = "sherpa-onnx") {
+    const runtime = RUNTIMES[runtimeName]
     const download = new DownloadManager(id, name)
-    const runtimeDir = (directory: string) => path.resolve(directory, "..", "..", "sherpa-onnx")
+    const runtimeDir = (directory: string) => path.resolve(directory, "..", "..", runtimeName)
     const isValid = async ({ file, sha256 }: PinnedFile, directory: string) => (await download.computeSha256(path.join(directory, file))) === sha256
 
     return {
         getDownloadManager: () => download,
-        isPlatformSupported: () => isSherpaPlatformSupported(),
+        isPlatformSupported: () => runtime.isSupported(),
         async checkIntegrity(directory: string): Promise<"ok" | "missing" | "outdated"> {
-            if (!isSherpaRuntimeReady(runtimeDir(directory))) return "missing"
+            if (!runtime.isReady(runtimeDir(directory))) return "missing"
             for (const entry of files) {
                 if (!fs.existsSync(path.join(directory, entry.file))) return "missing"
                 if (!(await isValid(entry, directory))) return "outdated"
@@ -37,7 +45,7 @@ export function pinnedModelSetup(id: string, name: string, url: string, files: P
                 }
             }
             try {
-                await ensureSherpaRuntime(runtimeDir(directory), download)
+                await runtime.ensure(runtimeDir(directory), download)
             } catch (error) {
                 return download.reportError(`Failed to download recognition runtime: ${download.errorMessage(error)}`)
             }
