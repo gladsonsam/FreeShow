@@ -707,5 +707,6 @@ export const mainResponses: MainResponses = {
 
     // AI
     [ToMain.AI_STATUS]: (data) => aiSttStatus.set(data),
-    [ToMain.AI_TRANSCRIPT]: (data) => Transcript.push(data)
+    [ToMain.AI_TRANSCRIPT]: (data) => Transcript.push(data),
+    [ToMain.AI_HEARD]: (data) => Transcript.heard(data)
 }

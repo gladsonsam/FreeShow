@@ -155,6 +155,38 @@ describe("song recognition worker lifecycle", () => {
         expect(get(songRecognition).candidates).toEqual([])
         expect(sent(worker, "dismiss")).toEqual([{ type: "dismiss", id: "song" }])
     })
+    it("shows slide hints until the operator moves, but keeps offering words from another arrangement", () => {
+        const worker = ready()
+        const heard = (hint: any) => {
+            songRecognitionController.receiveWindow({ words: [{ text: "He", atMs: 0 }], startMs: 0, endMs: 12000 })
+            const { revision, request } = sent(worker, "query").at(-1)
+            return () => worker.reply({ type: "result", revision, request, advice: null, hint })
+        }
+        const next = { showId: "song", layoutId: "layout", index: 1, text: "Next", otherLayout: false }
+        const missing = { showId: "song", layoutId: "full", index: 0, text: "Verse", otherLayout: true }
+        showsCache.set({ song: { settings: { activeLayout: "layout" }, slides: {}, layouts: { layout: { slides: [] } } } } as any)
+        project(0)
+        heard(next)()
+        expect(get(songRecognition).hint).toEqual(next)
+        songRecognitionController.receive({ text: "the same words again" })
+        expect(sent(worker, "query")).toHaveLength(1)
+        const late = heard(next)
+        project(1)
+        expect(get(songRecognition).hint).toBeNull()
+        late()
+        expect(get(songRecognition).hint).toBeNull()
+
+        heard(missing)()
+        heard(null)()
+        project(0)
+        expect(get(songRecognition).hint).toEqual(missing)
+        songRecognitionController.dismissHint()
+        heard(missing)()
+        expect(get(songRecognition).hint).toBeNull()
+        heard(next)()
+        vi.advanceTimersByTime(12000)
+        expect(get(songRecognition).hint).toBeNull()
+    })
     it("measures decoding delay from the audio clock", () => {
         const worker = ready()
         songRecognitionController.receive({ text: "first words here", endMs: 12000 })

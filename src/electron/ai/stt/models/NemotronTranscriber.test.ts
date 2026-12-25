@@ -3,6 +3,7 @@ vi.mock("../../setup/LocalModelManager", () => ({ LocalModelManager: { getModelD
 vi.mock("../../setup/sherpa-onnx", () => ({ isSherpaRuntimeReady: () => true }))
 vi.mock("../../setup/models/nemotron", () => ({ NemotronSetupManager: {} }))
 vi.mock("../../setup/models/lyricsWhisper", () => ({ LyricsWhisperSetupManager: {} }))
+vi.mock("../../setup/models/parakeet", () => ({ ParakeetSetupManager: {} }))
 import { NemotronTranscriber } from "./NemotronTranscriber"
 
 describe("transcription yields to video playback", () => {

@@ -1,0 +1,48 @@
+import fs from "node:fs"
+import path from "node:path"
+import { DownloadManager } from "../DownloadManager"
+import { ensureSherpaRuntime, isSherpaPlatformSupported, isSherpaRuntimeReady } from "../sherpa-onnx"
+
+interface PinnedFile {
+    file: string
+    sha256: string
+}
+
+// A speech model downloaded from one fixed revision, with every file checked.
+export function pinnedModelSetup(id: string, name: string, url: string, files: PinnedFile[]) {
+    const download = new DownloadManager(id, name)
+    const runtimeDir = (directory: string) => path.resolve(directory, "..", "..", "sherpa-onnx")
+    const isValid = async ({ file, sha256 }: PinnedFile, directory: string) => (await download.computeSha256(path.join(directory, file))) === sha256
+
+    return {
+        getDownloadManager: () => download,
+        isPlatformSupported: () => isSherpaPlatformSupported(),
+        async checkIntegrity(directory: string): Promise<"ok" | "missing" | "outdated"> {
+            if (!isSherpaRuntimeReady(runtimeDir(directory))) return "missing"
+            for (const entry of files) {
+                if (!fs.existsSync(path.join(directory, entry.file))) return "missing"
+                if (!(await isValid(entry, directory))) return "outdated"
+            }
+            return "ok"
+        },
+        async downloadEngine(directory: string) {
+            for (const entry of files) {
+                const target = path.join(directory, entry.file)
+                const existed = fs.existsSync(target)
+                try {
+                    if (!existed) await download.downloadFile(`${url}/${entry.file}`, target)
+                    if (!(await isValid(entry, directory))) return download.reportError(`${existed ? "Existing" : "Downloaded"} ${entry.file} failed integrity verification.`)
+                } catch (error) {
+                    return download.reportError(download.errorMessage(error))
+                }
+            }
+            try {
+                await ensureSherpaRuntime(runtimeDir(directory), download)
+            } catch (error) {
+                return download.reportError(`Failed to download recognition runtime: ${download.errorMessage(error)}`)
+            }
+            return download.reportComplete()
+        },
+        cancelEngineDownload: () => download.cancel()
+    }
+}

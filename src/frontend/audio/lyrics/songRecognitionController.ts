@@ -4,19 +4,25 @@ import { ai, aiSttStatus, activeProject, categories, outputs, projects, shows, s
 import { logTrainingEvent } from "../../training/events"
 import { getActiveLyricsOutput } from "./activeOutput"
 import { lyricSlides } from "./lyricSlides"
-import type { Advice, AdvisorDocument, LiveSong } from "./songAdvisor"
+import { slidesOnlyIn, type HeardWord, type HintSong, type SlideHint } from "./slideHint"
+import type { Advice, AdvisorDocument } from "./songAdvisor"
 import type { LyricCandidate } from "./songRecognition"
 
 const SUGGESTION_MS = 25000
 const STALE_MS = 12000
 const DEFAULT_LATENCY_MS = 5000
+const WINDOW_LATENCY_MS = 2000
 
-export const songRecognition = writable<{ status: "off" | "indexing" | "listening" | "error"; count: number; candidates: LyricCandidate[] }>({ status: "off", count: 0, candidates: [] })
+export const songRecognition = writable<{ status: "off" | "indexing" | "listening" | "error"; count: number; candidates: LyricCandidate[]; hint: SlideHint | null }>({ status: "off", count: 0, candidates: [], hint: null })
 class SongRecognitionController {
     private worker: Worker | null = null
     private subscriptions: Unsubscriber[] = []
     private indexTimer: ReturnType<typeof setTimeout> | null = null
     private expiry: ReturnType<typeof setTimeout> | null = null
+    private hintExpiry: ReturnType<typeof setTimeout> | null = null
+    private dismissedHint = ""
+    private movedAt = 0 // request number when the operator last changed slide
+    private windowed = false // the engine sends overlapping windows, which say more than its final text
     private revision = 0
     private request = 0
     private documents: AdvisorDocument[] | null = null
@@ -25,12 +31,14 @@ class SongRecognitionController {
     private queryEnd = 0
     private audioOrigin: number | null = null // wall clock when the audio clock was at zero
     private liveKey = ""
+    private liveId = ""
     private liveSlideKey = ""
     private ready = false
     private busy = false
     private dirty = true
     private pending: {
         text: string
+        words?: HeardWord[]
         startMs?: number
         endMs: number
         latencyMs: number
@@ -55,7 +63,11 @@ class SongRecognitionController {
                     songRecognition.update((s) => ({ ...s, count: message.count, status: "listening" }))
                 } else if (message.type === "result") {
                     this.busy = false
-                    if (message.request === this.request && this.canListen()) this.take(message.advice)
+                    if (message.request === this.request && this.canListen()) {
+                        if (message.advice) this.take(message.advice)
+                        // an answer about the previous slide would point at the one just chosen
+                        if (message.request > this.movedAt) this.takeHint(message.hint || null)
+                    }
                 }
                 this.flush()
             }
@@ -94,16 +106,25 @@ class SongRecognitionController {
         }
     }
     receive(part: { text: string; interim?: boolean; startMs?: number; endMs?: number }) {
-        if (!this.worker || !this.canListen() || part.interim || !part.text.trim()) return
+        if (this.windowed || part.interim || !part.text.trim()) return
+        this.listen(part.text.trim(), part.startMs, part.endMs ?? Date.now())
+    }
+    // The last seconds as heard now, several times per slide.
+    receiveWindow({ words, startMs, endMs }: { words: HeardWord[]; startMs: number; endMs: number }) {
+        this.windowed = true
+        this.listen(words.map((word) => word.text).join(" "), startMs, endMs, words)
+    }
+    private listen(text: string, startMs: number | undefined, endMs: number, words?: HeardWord[]) {
+        if (!this.worker || !this.canListen()) return
         const now = Date.now()
-        const endMs = part.endMs ?? now
         // The earliest arrival seen is the closest to real time; anything later is decoding delay.
         const origin = now - endMs
-        this.audioOrigin = this.audioOrigin === null ? origin - DEFAULT_LATENCY_MS : Math.min(this.audioOrigin, origin)
+        this.audioOrigin = this.audioOrigin === null ? origin - (words ? WINDOW_LATENCY_MS : DEFAULT_LATENCY_MS) : Math.min(this.audioOrigin, origin)
         const latencyMs = Math.min(STALE_MS, Math.max(0, origin - this.audioOrigin))
         this.pending = {
-            text: part.text.trim(),
-            startMs: part.startMs,
+            text,
+            words,
+            startMs,
             endMs,
             latencyMs,
             at: now
@@ -135,6 +156,27 @@ class SongRecognitionController {
         this.clearExpiry()
         this.expiry = setTimeout(() => this.respond("expired", id), SUGGESTION_MS)
     }
+    dismissHint() {
+        const { hint } = get(songRecognition)
+        this.dismissedHint = hint?.text || ""
+        this.setHint(null, "dismissed")
+    }
+    private takeHint(hint: SlideHint | null) {
+        if (Date.now() - this.queryAt > STALE_MS) return
+        const shown = get(songRecognition).hint
+        // One that has to be read and clicked stays up while some words are missed.
+        if (!hint && shown?.otherLayout) return
+        if (hint && (hint.text === this.dismissedHint || !get(shows)[hint.showId])) return
+        this.setHint(hint, hint ? "suggested" : "expired")
+    }
+    private setHint(hint: SlideHint | null, reason: "suggested" | "dismissed" | "moved" | "expired" | "stopped") {
+        if (this.hintExpiry) clearTimeout(this.hintExpiry)
+        this.hintExpiry = hint ? setTimeout(() => this.setHint(null, "expired"), STALE_MS) : null
+        const shown = get(songRecognition).hint
+        if (shown?.showId === hint?.showId && shown?.layoutId === hint?.layoutId && shown?.index === hint?.index) return
+        logTrainingEvent("slide_suggestion", { suggestion: hint, reason, audioEndMs: this.queryEnd, visible: !!hint && !get(ai).quiet })
+        songRecognition.update((s) => ({ ...s, hint }))
+    }
     // Tell the matcher what the audience sees, so it can stay quiet about it.
     private syncLive(edited = false) {
         const slide = getActiveLyricsOutput(get(outputs))?.slide
@@ -143,17 +185,27 @@ class SongRecognitionController {
         if (!edited && slideKey === this.liveSlideKey) return
         this.liveSlideKey = slideKey
         const show = slide?.id ? get(showsCache)[slide.id] : null
-        const live: LiveSong | null =
-            show && slide?.id
-                ? {
-                      id: slide.id,
-                      index: slide.index ?? 0,
-                      slides: lyricSlides(show, slide.layout || show.settings?.activeLayout)
-                  }
-                : null
+        let live: HintSong | null = null
+        if (show && slide?.id) {
+            const layoutId = slide.layout || show.settings?.activeLayout || ""
+            const slides = lyricSlides(show, layoutId)
+            const others = slidesOnlyIn(
+                Object.keys(show.layouts || {})
+                    .filter((id) => id !== layoutId)
+                    .map((id) => lyricSlides(show, id)),
+                slides
+            )
+            live = { id: slide.id, layoutId, index: slide.index ?? 0, slides, others }
+        }
         const key = JSON.stringify(live)
         if (key === this.liveKey) return
         this.liveKey = key
+        this.movedAt = this.request
+        const { hint } = get(songRecognition)
+        if (live?.id !== this.liveId) this.dismissedHint = ""
+        this.liveId = live?.id || ""
+        const searching = hint?.otherLayout && !(live?.id === hint.showId && live.layoutId === hint.layoutId)
+        if (!searching) this.setHint(null, "moved")
         this.worker?.postMessage({ type: "live", live })
         const suggested = get(songRecognition).candidates[0]
         if (suggested && live?.id === suggested.id) this.respond("shown", suggested.id)
@@ -211,12 +263,14 @@ class SongRecognitionController {
         this.audioOrigin = null
         this.worker?.postMessage({ type: "reset" })
         this.pending = null
+        this.windowed = false
         this.request++
         this.clearCandidates()
+        this.setHint(null, "stopped")
     }
     private fail() {
         this.stop()
-        songRecognition.set({ status: "error", count: 0, candidates: [] })
+        songRecognition.set({ status: "error", count: 0, candidates: [], hint: null })
     }
     private stop() {
         this.worker?.terminate()
@@ -233,7 +287,7 @@ class SongRecognitionController {
         this.busy = false
         this.dirty = true
         this.resetInput()
-        songRecognition.set({ status: "off", count: 0, candidates: [] })
+        songRecognition.set({ status: "off", count: 0, candidates: [], hint: null })
     }
 }
 export const songRecognitionController = new SongRecognitionController()

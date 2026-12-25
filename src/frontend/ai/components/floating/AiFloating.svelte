@@ -3,6 +3,7 @@
     import { detectionState, liveDetectionState } from "../../stt/detectionState"
     import { videoPlaybackPriority } from "../../../audio/playbackPriority"
     import { LiveListeningSession } from "../../stt/liveListeningSession"
+    import { autoLyricsController } from "../../../audio/lyrics/autoLyricsController"
     import { songRecognition, songRecognitionController } from "../../../audio/lyrics/songRecognitionController"
     import SongSuggestions from "../../../components/main/popups/SongSuggestions.svelte"
     import { onDestroy } from "svelte"
@@ -11,7 +12,7 @@
     import MaterialButton from "../../../components/inputs/MaterialButton.svelte"
     import { openShow } from "../../../components/helpers/show"
     import Tabs from "../../../components/main/Tabs.svelte"
-    import { activePage, activePopup, activeTriggerFunction, ai, aiSmartAction, aiSttStatus, autoLyrics, language, mediaDownloads, popupData, settingsTab, special, sttTempDisabled, sttTranscript } from "../../../stores"
+    import { activePage, activePopup, activeTriggerFunction, ai, aiSmartAction, aiSttStatus, autoLyrics, language, mediaDownloads, popupData, settingsTab, showsCache, special, sttTempDisabled, sttTranscript } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import { audioLevelStore, resolveSttEngine, SpeechToText } from "../../stt/stt"
     import AiChat from "./AiChat.svelte"
@@ -156,6 +157,9 @@
 
     $: suggestedSong = $special.autoLyrics?.recognizeSongs && !quiet ? $songRecognition.candidates[0] : null
 
+    // Hints for the arrangement on screen are marked in the slide list instead.
+    $: missingSlide = $special.autoLyrics?.recognizeSongs && !quiet && $songRecognition.hint?.otherLayout ? $songRecognition.hint : null
+
     // AUTO LYRICS BADGE (shares this circle instead of its own pill)
     $: lyricsEnabled = !!$special.autoLyrics?.enabled
     $: lyricsError = lyricsEnabled && $autoLyrics.status === "error"
@@ -200,7 +204,16 @@
 {/if}
 
 <div class="speech-widget {isOpen ? 'is-open' : 'is-closed'}" class:quiet>
-    {#if !isOpen && suggestedSong}
+    {#if !isOpen && missingSlide}
+        <div class="live-song-preview" aria-live="polite">
+            <button class="open" on:click={() => autoLyricsController.showSuggestedSlide()}>
+                <span>{$showsCache[missingSlide.showId]?.name || ""} · {$showsCache[missingSlide.showId]?.layouts?.[missingSlide.layoutId]?.name || ""}</span>
+                <strong class="lyrics">{missingSlide.text}</strong>
+                <span>{translateText("settings.auto_lyrics_missing_slide")}</span>
+            </button>
+            <MaterialButton icon="close" title="actions.close" style="padding: 8px;" on:click={() => songRecognitionController.dismissHint()} />
+        </div>
+    {:else if !isOpen && suggestedSong}
         <div class="live-song-preview" aria-live="polite">
             <button class="open" on:click={openSuggestedSong}>
                 <span>{translateText("settings.auto_lyrics_suggested_song")}</span>
@@ -315,6 +328,9 @@
     .live-song-preview span {
         font-size: 0.8em;
         opacity: 0.75;
+    }
+    .live-song-preview .lyrics {
+        white-space: pre-line;
     }
     .live-song-preview:hover {
         border-color: var(--text);

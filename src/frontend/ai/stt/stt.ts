@@ -26,7 +26,7 @@ export class SpeechToText {
 
         // A large singing model can take time to load. Do not queue microphone audio
         // from that loading period and then present it as if it were current.
-        if (resolveSttEngine() === "lyrics-whisper") {
+        if (resolveSttEngine() !== "nemotron") {
             const started = await this.restartEngine(operationId)
             if (operationId !== this.sessionToken) return { ok: false, aborted: true }
             if (!started.ok) return started
@@ -62,7 +62,7 @@ export class SpeechToText {
         const engine = resolveSttEngine()
         const engineOptions = get(ai)?.stt?.engineOptions?.[engine] || {}
 
-        const result = await requestMain(Main.AI_LISTEN_START, { engine, engineOptions }, undefined, engine === "lyrics-whisper" ? 180000 : 60000)
+        const result = await requestMain(Main.AI_LISTEN_START, { engine, engineOptions }, undefined, engine !== "nemotron" ? 180000 : 60000)
 
         if (token !== this.sessionToken) return { ok: false, aborted: true }
         if (!result?.started) return { ok: false, error: result?.error }

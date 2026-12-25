@@ -5,8 +5,15 @@ import { LocalModelManager } from "../../setup/LocalModelManager"
 import { ensureSherpaRuntime, getSherpaWorkerEnv, isSherpaRuntimeReady } from "../../setup/sherpa-onnx"
 import { NemotronSetupManager } from "../../setup/models/nemotron"
 import { LyricsWhisperSetupManager } from "../../setup/models/lyricsWhisper"
-import type { TranscriberSegment } from "../sttHelper"
+import { ParakeetSetupManager } from "../../setup/models/parakeet"
+import type { HeardWindow, TranscriberSegment } from "../sttHelper"
 import { type NemotronWorkerRequest, type NemotronWorkerResponse } from "./nemotronWorker"
+
+const ENGINES = {
+    nemotron: { id: "nemotron", setup: NemotronSetupManager },
+    whisper: { id: "lyrics-whisper", setup: LyricsWhisperSetupManager },
+    parakeet: { id: "parakeet", setup: ParakeetSetupManager }
+}
 
 const WORKER_START_TIMEOUT = 30000
 const WORKER_FLUSH_TIMEOUT = 3000
@@ -40,7 +47,8 @@ export class NemotronTranscriber {
         onSegment: (segment: TranscriberSegment) => void,
         onError: (message: string) => void,
         onInterim?: (text: string) => void,
-        private engine: "nemotron" | "whisper" = "nemotron"
+        private engine: keyof typeof ENGINES = "nemotron",
+        private onWindow?: (window: HeardWindow) => void
     ) {
         this.options = options
         this.onSegment = onSegment
@@ -49,9 +57,9 @@ export class NemotronTranscriber {
     }
 
     async start() {
-        this.modelDir = LocalModelManager.getModelDir(this.engine === "whisper" ? "lyrics-whisper" : "nemotron")
+        this.modelDir = LocalModelManager.getModelDir(ENGINES[this.engine].id)
         this.runtimeDir = LocalModelManager.getEngineDir("sherpa-onnx")
-        if (!isSherpaRuntimeReady(this.runtimeDir)) await ensureSherpaRuntime(this.runtimeDir, this.engine === "whisper" ? LyricsWhisperSetupManager.getDownloadManager() : NemotronSetupManager.getDownloadManager())
+        if (!isSherpaRuntimeReady(this.runtimeDir)) await ensureSherpaRuntime(this.runtimeDir, ENGINES[this.engine].setup.getDownloadManager())
         if (this.stopped) return false
         if (await this.startWorker()) return true
         if (this.stopped) return false
@@ -95,7 +103,7 @@ export class NemotronTranscriber {
 
     pushAudio(buffer: Uint8Array) {
         if (this.child) {
-            if (this.engine === "whisper") this.audioQueue.push(buffer)
+            if (this.engine !== "nemotron") this.audioQueue.push(buffer)
             else this.post(this.child, { type: "audio", data: buffer })
             return true
         }
@@ -137,7 +145,7 @@ export class NemotronTranscriber {
                     this.readyResolve = null
                     resolve(false)
                 },
-                this.engine === "whisper" ? 120000 : WORKER_START_TIMEOUT
+                this.engine !== "nemotron" ? 120000 : WORKER_START_TIMEOUT
             )
             this.readyResolve = (value: boolean) => {
                 clearTimeout(timer)
@@ -161,10 +169,11 @@ export class NemotronTranscriber {
 
         const handlers: Record<string, () => void> = {
             "audio-ready": () => {
-                if (this.engine === "whisper") this.audioQueue.acknowledge()
+                if (this.engine !== "nemotron") this.audioQueue.acknowledge()
             },
             segment: () => message.type === "segment" && this.onSegment(message.segment),
             interim: () => message.type === "interim" && this.onInterim?.(message.text),
+            window: () => message.type === "window" && this.onWindow?.(message.window),
             ready: () => this.readyResolve?.(true),
             stopped: () => this.stoppedResolve?.(),
             error: () => {

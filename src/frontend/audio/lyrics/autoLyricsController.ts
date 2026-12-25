@@ -11,10 +11,11 @@ import { getTextLines } from "../../components/edit/scripts/textStyle"
 import { setOutput } from "../../components/helpers/output"
 import { updateOut } from "../../components/helpers/showActions"
 import { _show } from "../../components/helpers/shows"
+import { openShowLayout } from "../../components/helpers/show"
 import { newToast } from "../../utils/common"
 import { translateText } from "../../utils/language"
 import { autoLyrics, outLocked, outputs, shows, showsCache } from "../../stores"
-import { songRecognitionController } from "./songRecognitionController"
+import { songRecognition, songRecognitionController } from "./songRecognitionController"
 import { videoPlaybackPriority } from "../playbackPriority"
 import { MicCapture } from "../micCapture"
 import { getActiveLyricsOutput } from "./activeOutput"
@@ -318,6 +319,14 @@ class AutoLyricsControllerClass {
         this.navigateToSlide(suggestion.showId, out?.slide?.layout || "", suggestion.slideIndex, "operator-confirmed-auto-lyrics")
         this.setSuggestion(null)
         return true
+    }
+
+    // The operator asked for the words being sung that the arrangement on screen leaves out.
+    showSuggestedSlide() {
+        const { hint } = get(songRecognition)
+        if (!hint) return
+        openShowLayout(hint.showId, hint.layoutId)
+        this.navigateToSlide(hint.showId, hint.layoutId, hint.index, "operator-confirmed-slide-suggestion")
     }
 
     dismissSuggestion() {

@@ -36,6 +36,7 @@
     export let columns = 1
     export let output: { color: string; line: number; maxLines: number; cached: boolean; clickRevealed?: boolean } | null = null
     export let active = false
+    export let suggested = false
     export let focused = false
     export let list = false
     export let endIndex: null | number = null
@@ -273,7 +274,7 @@
     $: highlightColor = $slideDeleteHighlight?.color || "#ff5454"
 </script>
 
-<div class="main" class:active class:focused style="{output?.color ? 'outline: 2px solid ' + getOutputColor(output.color) + ';' : ''}width: {viewMode === 'grid' || viewMode === 'simple' || viewMode === 'groups' || viewMode === 'grouped' || noQuickEdit ? 100 / columns : 100}%;">
+<div class="main" class:active class:suggested class:focused style="{output?.color ? 'outline: 2px solid ' + getOutputColor(output.color) + ';' : ''}width: {viewMode === 'grid' || viewMode === 'simple' || viewMode === 'groups' || viewMode === 'grouped' || noQuickEdit ? 100 / columns : 100}%;">
     <!-- group box -->
     {#if $fullColors}
         <div class="group_box" style="background-color: {color};" />
@@ -548,6 +549,13 @@
         outline-offset: -1px;
         /* this z-index causes the button title to show behind! */
         /* z-index: 2; */
+    }
+
+    /* the words being sung */
+    .main.suggested {
+        outline: 3px dashed var(--text);
+        outline-offset: -2px;
+        z-index: 1;
     }
 
     .group_box {

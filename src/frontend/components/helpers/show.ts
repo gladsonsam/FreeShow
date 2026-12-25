@@ -109,6 +109,24 @@ export function openShow(showId: string) {
     if (get(activePage) === "edit") refreshEditSlide.set(true)
 }
 
+// Open a show in one of its other layouts, also when it is opened from the project later.
+export function openShowLayout(showId: string, layoutId: string) {
+    const layout = get(showsCache)[showId]?.layouts?.[layoutId]
+    if (!layout) return
+
+    showsCache.update((a) => {
+        if (!a[showId].settings) a[showId].settings = { activeLayout: "", template: null }
+        a[showId].settings.activeLayout = layoutId
+        return a
+    })
+    projects.update((a) => {
+        const entry = a[get(activeProject) || ""]?.shows?.find((show) => show.id === showId)
+        if (entry) Object.assign(entry, { layout: layoutId, layoutInfo: clone(layout) })
+        return a
+    })
+    openShow(showId)
+}
+
 // check if label exists as a global label
 export function getGlobalGroup(group: string, returnInputIfNull = false): string {
     const groupId = getLabelId(group)
