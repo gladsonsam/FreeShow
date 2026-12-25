@@ -21,6 +21,7 @@ class SongRecognitionController {
     private expiry: ReturnType<typeof setTimeout> | null = null
     private hintExpiry: ReturnType<typeof setTimeout> | null = null
     private dismissedHint = ""
+    private hintMissed = false
     private movedAt = 0 // request number when the operator last changed slide
     private windowed = false // the engine sends overlapping windows, which say more than its final text
     private revision = 0
@@ -166,6 +167,10 @@ class SongRecognitionController {
         const shown = get(songRecognition).hint
         // One that has to be read and clicked stays up while some words are missed.
         if (!hint && shown?.otherLayout) return
+        // A few misheard words should not make the mark blink.
+        const firstMiss = !hint && !!shown && !this.hintMissed
+        this.hintMissed = firstMiss
+        if (firstMiss) return
         if (hint && (hint.text === this.dismissedHint || !get(shows)[hint.showId])) return
         this.setHint(hint, hint ? "suggested" : "expired")
     }

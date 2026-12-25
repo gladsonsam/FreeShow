@@ -1591,8 +1591,6 @@
         "auto_lyrics_live_hint": "Listen for songs in your library and mark the slide being sung. No project or teaching recording is required. Uses the same microphone as scripture detection.",
         "auto_lyrics_live_delay": "Parakeet is best for English singing and marks slides while they are sung. Whisper knows more languages, but is slower and only suggests songs.",
         "auto_lyrics_shared_engine": "One recognition engine and microphone are shared by song and scripture detection.",
-        "auto_lyrics_suggested_song": "Suggested song",
-        "auto_lyrics_missing_slide": "Being sung now, in another arrangement. Click to show it.",
         "training_capture": "Training data capture",
         "training_capture_enable": "Log slide changes for training",
         "training_capture_obs": "Capture OBS recording timestamps",

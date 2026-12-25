@@ -35,6 +35,7 @@
                 <p>{candidate.excerpt}</p>
             </div>
             <MaterialButton on:click={() => open(candidate.id)}><T id="settings.auto_lyrics_recognition_open" /></MaterialButton>
+            <MaterialButton icon="close" title="actions.close" on:click={() => songRecognitionController.dismiss(candidate.id)} />
         </div>
     {/each}
 </div>
