@@ -4,21 +4,30 @@ import type { HeardWindow } from "../sttHelper"
 import { letterCosts, LyricsDriver } from "./LyricsDriver"
 import { lyricsFeatures } from "./lyricsFeatures"
 
-async function setup() {
-    vi.spyOn(fs, "readFileSync").mockReturnValue('{"<blank>":0,"|":1,"a":2}')
-    const run = vi.fn(async ({ features }: any) => ({ logits: { data: new Float32Array(features.dims[1] * 3), dims: [1, features.dims[1], 3] } }))
-    const onnx = {
-        InferenceSession: { create: async () => ({ run }) },
+async function setup(gpu: "" | "good" | "broken" = "") {
+    vi.spyOn(fs, "readFileSync").mockImplementation((file) => (String(file).endsWith("vocab.json") ? '{"<blank>":0,"|":1,"a":2}' : Buffer.from([58, 0])) as any)
+    const inferAsync = vi.fn(async (_: any) => ({ log_probs: { data: new Float32Array(399 * 3) } }))
+    const compileModel = vi.fn(async (_model: any, device: string) => {
+        if (device === "GPU" && gpu === "broken") throw new Error("no driver")
+        return { createInferRequest: () => ({ inferAsync }) }
+    })
+    const openvino = {
+        Core: class {
+            readModel = async () => ({ reshape: () => {} })
+            getAvailableDevices = () => (gpu ? ["CPU", "GPU"] : ["CPU"])
+            setProperty = () => {}
+            compileModel = compileModel
+        },
         Tensor: class {
             constructor(
                 public type: string,
-                public data: any,
-                public dims: number[]
+                public shape: number[],
+                public data: any
             ) {}
         }
     }
     const windows: HeardWindow[] = []
-    const driver = new LyricsDriver({ modelDir: "/models", onnx, onSegment: () => {}, onError: () => {}, onWindow: (window) => windows.push(window) })
+    const driver = new LyricsDriver({ modelDir: "/models", openvino, onSegment: () => {}, onError: () => {}, onWindow: (window) => windows.push(window) })
     await driver.start()
     const seconds = async (count: number) => {
         for (let i = 0; i < count * 10; i++) {
@@ -26,7 +35,7 @@ async function setup() {
             await driver.settled()
         }
     }
-    return { driver, windows, seconds, run }
+    return { driver, windows, seconds, run: inferAsync, devices: () => compileModel.mock.calls.map(([, device]) => device) }
 }
 afterEach(() => vi.restoreAllMocks())
 
@@ -50,6 +59,19 @@ describe("listening for letters", () => {
         driver.follow(false)
         await seconds(6)
         expect(windows).toHaveLength(3)
+    })
+    it("uses the graphics when there are any, and the processor when they fail", async () => {
+        expect((await setup()).devices()).toEqual(["CPU"])
+        expect((await setup("good")).devices()).toEqual(["GPU"])
+        expect((await setup("broken")).devices()).toEqual(["GPU", "CPU"])
+    })
+    it("tells the model where the sound ends in a window that is not full", async () => {
+        const { driver, windows, seconds, run } = await setup()
+        driver.follow(true)
+        await seconds(4)
+        const { features, attention_mask } = run.mock.calls[0][0]
+        expect([features.data.length, attention_mask.data.length, attention_mask.data.filter((on: bigint) => on === BigInt(1)).length]).toEqual([399 * 160, 399, 199])
+        expect(windows[0].letters!.costs).toHaveLength(199 * 3)
     })
     it("starts again after lost audio, on the right clock", async () => {
         const { driver, windows, seconds } = await setup()

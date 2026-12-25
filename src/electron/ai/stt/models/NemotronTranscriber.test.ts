@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 vi.mock("../../setup/models/lyricsFollower", () => ({ LyricsFollowerSetupManager: {} }))
-vi.mock("../../setup/onnxruntime", () => ({}))
+vi.mock("../../setup/openvino", () => ({}))
 vi.mock("../../setup/LocalModelManager", () => ({ LocalModelManager: { getModelDir: () => "/models", getEngineDir: () => "/runtime" } }))
 vi.mock("../../setup/sherpa-onnx", () => ({ isSherpaRuntimeReady: () => true }))
 vi.mock("../../setup/models/nemotron", () => ({ NemotronSetupManager: {} }))

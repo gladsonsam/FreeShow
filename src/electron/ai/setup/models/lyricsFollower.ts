@@ -8,7 +8,7 @@ export const LyricsFollowerSetupManager = pinnedModelSetup(
     "https://huggingface.co/redbaty/ytm-lyrics-aligner/resolve/5a75dac46091289a9040ac88fca5cf288ea85699",
     [
         { file: "vocab.json", sha256: "d5cfe4824d661f406b027e7ffcaa0847de938a0590fb78f148862c1d53309b27" },
-        { file: "aligner-int8.onnx", sha256: "5bb8ae0e6ce301e366514c2210912d5454fd4e8433c76084d3932a1f1e481c20" }
+        { file: "aligner-fp16.onnx", sha256: "05d54d9d5bca107be92d3751833d0603e6ac26890e06185490f94e41ff4836d6" }
     ],
-    "onnxruntime"
+    "openvino"
 )

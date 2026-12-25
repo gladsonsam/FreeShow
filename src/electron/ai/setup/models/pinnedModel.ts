@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { DownloadManager } from "../DownloadManager"
-import { ensureOnnxRuntime, isOnnxPlatformSupported, isOnnxRuntimeReady } from "../onnxruntime"
+import { ensureOpenvino, isOpenvinoPlatformSupported, isOpenvinoReady } from "../openvino"
 import { ensureSherpaRuntime, isSherpaPlatformSupported, isSherpaRuntimeReady } from "../sherpa-onnx"
 
 interface PinnedFile {
@@ -11,7 +11,7 @@ interface PinnedFile {
 
 const RUNTIMES = {
     "sherpa-onnx": { ensure: ensureSherpaRuntime, isReady: isSherpaRuntimeReady, isSupported: isSherpaPlatformSupported },
-    onnxruntime: { ensure: ensureOnnxRuntime, isReady: isOnnxRuntimeReady, isSupported: isOnnxPlatformSupported }
+    openvino: { ensure: ensureOpenvino, isReady: isOpenvinoReady, isSupported: isOpenvinoPlatformSupported }
 }
 export type SpeechRuntime = keyof typeof RUNTIMES
 
