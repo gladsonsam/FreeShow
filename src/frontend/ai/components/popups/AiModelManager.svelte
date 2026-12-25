@@ -33,6 +33,7 @@
 
     const sttEngines = [
         { value: "nemotron", label: "Nemotron", data: "Transcribes as you speak, so references are picked up almost immediately. Supports around 40 languages." },
+        { value: "parakeet", label: "Parakeet (English speech and singing)", data: "Fast and accurate for English, sung or spoken. Needed for slide suggestions." },
         { value: "lyrics-whisper", label: "Whisper medium (singing)", data: "Local recognition in audio windows. Singing support is experimental and may be delayed on slower computers." }
         // other models in the future?
     ]
@@ -64,8 +65,8 @@
 
     {#if selectedSttEngine === "nemotron"}
         <NemotronOptions />
-    {:else if selectedSttEngine === "lyrics-whisper"}
-        <NemotronOptions engine="lyrics-whisper" />
+    {:else}
+        {#key selectedSttEngine}<NemotronOptions engine={selectedSttEngine} />{/key}
     {/if}
 {/if}
 

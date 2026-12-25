@@ -1,4 +1,5 @@
 import { constants, setPriority } from "node:os"
+import { ParakeetDriver } from "./ParakeetDriver"
 import { WhisperLyricsDriver } from "./WhisperLyricsDriver"
 import type { TranscriptionDriver } from "../sttHelper"
 import { NemotronDriver, type NemotronWorkerRequest, type NemotronWorkerResponse } from "./NemotronDriver"
@@ -30,13 +31,14 @@ if (parentPort) {
                     runtimeDir: data.runtimeDir,
                     onSegment: (segment: import("../sttHelper").TranscriberSegment) => post({ type: "segment", segment }),
                     onInterim: (text: string) => post({ type: "interim", text }),
+                    onWindow: (window: import("../sttHelper").HeardWindow) => post({ type: "window", window }),
                     onError: (message: string) => post({ type: "error", message })
                 }
-                driver = data.engine === "whisper" ? new WhisperLyricsDriver(options) : new NemotronDriver(options)
+                driver = data.engine === "parakeet" ? new ParakeetDriver(options) : data.engine === "whisper" ? new WhisperLyricsDriver(options) : new NemotronDriver(options)
                 await driver.start()
                 post({ type: "ready" })
             } else if (data.type === "audio") {
-                if (data.skippedSamples && driver instanceof WhisperLyricsDriver) driver.skipAudio(data.skippedSamples)
+                if (data.skippedSamples && (driver instanceof WhisperLyricsDriver || driver instanceof ParakeetDriver)) driver.skipAudio(data.skippedSamples)
                 driver?.pushAudio(data.data)
                 post({ type: "audio-ready" })
             } else if (data.type === "stop") {

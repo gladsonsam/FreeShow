@@ -9,6 +9,17 @@ export interface TranscriberSegment {
     glue?: boolean // continues the previous segment's last word: a comma or a plural that arrived after it settled
 }
 
+export interface HeardWord {
+    text: string
+    atMs: number
+}
+// The last few seconds as heard now. Windows overlap, and their newest words may still change.
+export interface HeardWindow {
+    words: HeardWord[]
+    startMs: number
+    endMs: number
+}
+
 export interface TranscriptionDriver {
     start(): Promise<void>
     stop(): Promise<void>

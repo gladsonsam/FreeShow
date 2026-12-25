@@ -29,6 +29,10 @@ export class Transcript {
     private static readonly MAX_TRANSCRIPT_CHARS = 10000
     private static readonly INTERIM_DEBOUNCE_MS = 350
 
+    static heard(window: { words: { text: string; atMs: number }[]; startMs: number; endMs: number }) {
+        if (get(ai).enabled && !get(videoPlaybackPriority)) songRecognitionController.receiveWindow(window)
+    }
+
     static push(part: TranscriptPart) {
         if (!get(ai).enabled || get(videoPlaybackPriority)) return
 

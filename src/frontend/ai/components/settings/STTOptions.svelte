@@ -59,6 +59,7 @@
     }
 
     const engineOptions = [
+        { value: "parakeet", label: "Parakeet" },
         { value: "lyrics-whisper", label: "Whisper medium" },
         { value: "nemotron", label: "Nemotron" }
     ]

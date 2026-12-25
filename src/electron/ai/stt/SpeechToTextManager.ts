@@ -5,10 +5,17 @@ import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
 import { LocalModelManager } from "../setup/LocalModelManager"
 import { NemotronTranscriber } from "./models/NemotronTranscriber"
-import type { TranscriberSegment } from "./sttHelper"
+import type { HeardWindow, TranscriberSegment } from "./sttHelper"
 
 type SttEngine = NemotronTranscriber
 type SegmentListener = (segment: TranscriberSegment) => void
+
+// engine id in the settings -> decoder, and the name written to service recordings
+const ENGINES: Record<string, { driver: "nemotron" | "whisper" | "parakeet"; model: string }> = {
+    nemotron: { driver: "nemotron", model: "Nemotron" },
+    "lyrics-whisper": { driver: "whisper", model: "Whisper medium int8" },
+    parakeet: { driver: "parakeet", model: "Parakeet TDT 0.6b v2 int8" }
+}
 
 const sanitizeError = (msg: string) => msg.replace(/\s+/g, " ").trim().slice(0, 200)
 
@@ -37,8 +44,8 @@ export class SpeechToText {
         this.trainingSession = randomUUID()
         this.trainingSamples = 0
         this.trainingAnchorAt = 0
-        this.trainingInfo = { engine, language: options.language || "en", model: options.model || (engine === "lyrics-whisper" ? "Whisper medium int8" : "Nemotron") }
-        TrainingCapture.event("transcription_session_start", { transcriptionSessionId: this.trainingSession, engine, language: options.language || "en", model: options.model || (engine === "lyrics-whisper" ? "Whisper medium int8" : "Nemotron"), annotationStatus: "machine generated, unverified", segmentTiming: "decoder segment/window, not verified word timing" })
+        this.trainingInfo = { engine, language: options.language || "en", model: options.model || ENGINES[engine].model }
+        TrainingCapture.event("transcription_session_start", { transcriptionSessionId: this.trainingSession, engine, language: options.language || "en", model: options.model || ENGINES[engine].model, annotationStatus: "machine generated, unverified", segmentTiming: "decoder segment/window, not verified word timing" })
 
         try {
             await this.transcriberEngine.start()
@@ -91,10 +98,10 @@ export class SpeechToText {
     }
 
     private static async createEngine(engine: string, options: SttEngineOptions): Promise<{ transcriber: SttEngine } | { error: string }> {
-        if (engine === "nemotron" || engine === "lyrics-whisper") {
+        if (ENGINES[engine]) {
             const status = await LocalModelManager.getStatus(engine)
             if (!status.ready) return { error: status.error || "Nemotron could not be initialized" }
-            return { transcriber: new NemotronTranscriber({ ...options }, this.onSegment, this.onError, this.onInterim, engine === "lyrics-whisper" ? "whisper" : "nemotron") }
+            return { transcriber: new NemotronTranscriber({ ...options }, this.onSegment, this.onError, this.onInterim, ENGINES[engine].driver, this.onWindow) }
         }
 
         console.error(`Unknown STT engine: ${engine}`)
@@ -112,6 +119,10 @@ export class SpeechToText {
 
     private static onInterim = (text: string) => {
         sendToMain(ToMain.AI_TRANSCRIPT, { text, interim: true })
+    }
+
+    private static onWindow = (window: HeardWindow) => {
+        sendToMain(ToMain.AI_HEARD, window)
     }
 
     private static onError = (message: string) => {

@@ -18,12 +18,14 @@ export async function aiHandleLocalSetup(data: AiSetupOptions): Promise<boolean>
     return actions[action]?.() ?? false
 }
 
+const SPEECH_MODELS = ["nemotron", "lyrics-whisper", "parakeet"]
 const BIN_DIR = path.join(app.getPath("userData"), "bin")
 
 export class LocalModelManager {
     private static getManager(engineId: string) {
         // require lazily to avoid circular imports when models import these helpers
         if (engineId === "lyrics-whisper") return require("./models/lyricsWhisper").LyricsWhisperSetupManager
+        if (engineId === "parakeet") return require("./models/parakeet").ParakeetSetupManager
         if (engineId === "nemotron") return require("./models/nemotron").NemotronSetupManager
         return null
     }
@@ -56,7 +58,7 @@ export class LocalModelManager {
             return { ready: await manager.verifyModel?.(modelPath), localPath: modelPath }
         }
 
-        if (engineId === "nemotron" || engineId === "lyrics-whisper") {
+        if (SPEECH_MODELS.includes(engineId)) {
             if (manager.isPlatformSupported && !manager.isPlatformSupported()) {
                 return { ready: false, unsupported: true, error: "This transcription engine is not supported on this platform" }
             }
@@ -80,7 +82,7 @@ export class LocalModelManager {
         if (!manager) return false
         if (manager.isPlatformSupported && !manager.isPlatformSupported()) return false
 
-        const outputFolder = engineId === "nemotron" || engineId === "lyrics-whisper" ? this.getModelDir(engineId) : this.getEngineDir(engineId)
+        const outputFolder = SPEECH_MODELS.includes(engineId) ? this.getModelDir(engineId) : this.getEngineDir(engineId)
         createFolder(outputFolder)
 
         const result = await manager.downloadEngine(outputFolder)
@@ -111,7 +113,7 @@ export class LocalModelManager {
     static deleteModel = (engineId: string, modelId: string) => this.removePath(this.getModelPath(engineId, modelId))
     static deleteEngine = (engineId: string) => this.removePath(this.getEngineDir(engineId), true)
 
-    private static ENGINES = ["nemotron", "lyrics-whisper", "sherpa-onnx"]
+    private static ENGINES = [...SPEECH_MODELS, "sherpa-onnx"]
     static async getDownloadedBinFiles() {
         const files = this.ENGINES.map((engineFolder) => {
             const filePath = path.join(BIN_DIR, engineFolder)

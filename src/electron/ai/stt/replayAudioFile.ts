@@ -3,8 +3,9 @@
 import { spawn } from "node:child_process"
 import { setImmediate as yieldTurn } from "node:timers/promises"
 import { NemotronDriver } from "./models/NemotronDriver"
+import { ParakeetDriver } from "./models/ParakeetDriver"
 import { WhisperLyricsDriver } from "./models/WhisperLyricsDriver"
-import type { TranscriberSegment } from "./sttHelper"
+import type { HeardWindow, TranscriberSegment } from "./sttHelper"
 export interface AudioReplayOptions {
     file: string
     modelDir: string
@@ -14,7 +15,8 @@ export interface AudioReplayOptions {
     toMs?: number
     signal?: AbortSignal
     onSegment: (segment: TranscriberSegment, processedMs: number) => void
-    engine?: "nemotron" | "whisper"
+    onWindow?: (window: HeardWindow) => void // parakeet only
+    engine?: "nemotron" | "whisper" | "parakeet"
     onProgress?: (processedMs: number) => void
 }
 export async function replayAudioFile(options: AudioReplayOptions) {
@@ -29,7 +31,8 @@ export async function replayAudioFile(options: AudioReplayOptions) {
             driverError = error
         }
     }
-    const driver = options.engine === "whisper" ? new WhisperLyricsDriver(optionsForDriver) : new NemotronDriver(optionsForDriver)
+    const Driver = { nemotron: NemotronDriver, whisper: WhisperLyricsDriver, parakeet: ParakeetDriver }[options.engine || "nemotron"]
+    const driver = new Driver({ ...optionsForDriver, onWindow: options.onWindow })
     await driver.start()
     const process = spawn(options.ffmpeg || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", ...(options.fromMs ? ["-ss", String(options.fromMs / 1000)] : []), ...(options.toMs ? ["-t", String((options.toMs - (options.fromMs || 0)) / 1000)] : []), "-i", options.file, "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
     let stderr = ""
