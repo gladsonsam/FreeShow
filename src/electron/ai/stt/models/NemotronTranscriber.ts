@@ -44,6 +44,7 @@ export class NemotronTranscriber {
     private modelDir = ""
     private runtimeDir = ""
     private following = false
+    private easy = false
     private audioQueue = new LiveAudioQueue((data, skippedSamples) => {
         if (this.child) this.post(this.child, { type: "audio", data, skippedSamples })
     })
@@ -118,11 +119,6 @@ export class NemotronTranscriber {
         return false
     }
 
-    // the next sound does not follow on from the last
-    skipAudio(samples: number) {
-        this.audioQueue.skip(samples)
-    }
-
     private get onGraphics() {
         return this.engine === "lyrics" || this.engine === "quick"
     }
@@ -131,6 +127,12 @@ export class NemotronTranscriber {
     follow(following: boolean) {
         this.following = following
         if (this.child) this.post(this.child, { type: "follow", follow: following })
+    }
+
+    // whether listening less often will do
+    easeOff(easy: boolean) {
+        this.easy = easy
+        if (this.child) this.post(this.child, { type: "ease", easy })
     }
 
     private async startWorker(): Promise<boolean> {
@@ -162,6 +164,7 @@ export class NemotronTranscriber {
 
         this.post(child, { type: "start", engine: this.engine, language: this.options.language || "en", decodeLanguage: this.options.language, modelDir: this.modelDir, runtimeDir: this.runtimeDir })
         if (this.following) this.post(child, { type: "follow", follow: true })
+        if (this.easy) this.post(child, { type: "ease", easy: true })
 
         const ok = await new Promise<boolean>((resolve) => {
             const timer = setTimeout(

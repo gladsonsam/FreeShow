@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-const h = vi.hoisted(() => ({ steps: [] as string[], engines: {} as Record<string, any>, heard: {} as Record<string, number> }))
+const h = vi.hoisted(() => ({ steps: [] as string[], engines: {} as Record<string, any> }))
 vi.mock("../../training/TrainingCapture", () => ({ TrainingCapture: { event: vi.fn(), audio: vi.fn(), endAudio: vi.fn() } }))
 vi.mock("../../IPC/main", () => ({ sendToMain: vi.fn() }))
 vi.mock("../setup/LocalModelManager", () => ({ LocalModelManager: { getStatus: async () => ({ ready: true }) } }))
@@ -23,11 +23,9 @@ vi.mock("./models/NemotronTranscriber", () => ({
             h.steps.push(`stop:${this.engine}`)
             this.segment({ text: "final words", start: 0, end: 2 })
         }
-        pushAudio(buffer: Uint8Array) {
-            h.heard[this.engine] = (h.heard[this.engine] || 0) + buffer.length / 2
-        }
-        skipAudio(samples: number) {
-            h.steps.push(`skip:${samples}`)
+        pushAudio() {}
+        easeOff(easy: boolean) {
+            h.steps.push(`easy:${easy}`)
         }
     }
 }))
@@ -38,7 +36,6 @@ describe("shared song and scripture recognizer", () => {
     afterEach(async () => {
         await SpeechToText.stop()
         h.steps = []
-        h.heard = {}
         vi.mocked(TrainingCapture.event).mockClear()
     })
     it("retains final transcript segments and audio anchors before closing the transcription session", async () => {
@@ -77,7 +74,7 @@ describe("shared song and scripture recognizer", () => {
         h.engines.parakeet.segment({ text: "Turn to John", startMs: 0, endMs: 2000 })
         expect(shown()).toEqual({ text: "3:16.", interim: true })
     })
-    it("lets the slower engine rest once quick listening hears everything, and calls it back when that fails", async () => {
+    it("takes the text from quick listening once that hears everything, and goes back when it fails", async () => {
         const second = () => SpeechToText.pushAudio(new Uint8Array(32000))
         const sent = (channel: string) =>
             vi
@@ -87,14 +84,16 @@ describe("shared song and scripture recognizer", () => {
         await SpeechToText.listen("parakeet", {})
         await vi.waitFor(() => expect(h.steps).toContain("start:lyrics"))
         vi.mocked(sendToMain).mockClear()
-        for (let i = 0; i < 20; i++) second()
-        expect(h.heard).toMatchObject({ parakeet: 15 * 16000, quick: 20 * 16000 })
+        for (let i = 0; i < 15; i++) second()
+        expect(h.steps).not.toContain("easy:true")
+        second()
+        expect(h.steps.pop()).toBe("easy:true")
 
         const words = Array.from({ length: 20 }, (_, i) => ({ text: `w${i}`, atMs: i * 1000 }))
         h.engines.quick.window({ words, startMs: 0, endMs: 20000 })
-        h.engines.quick.window({ words, startMs: 0, endMs: 21000 })
-        expect(sent("AI_HEARD")).toEqual([expect.objectContaining({ words: words.slice(8), startMs: 8000, endMs: 20000 })])
-        // what it says from now on was heard already
+        // the slower engine still finds the songs, but what it writes was heard already
+        h.engines.parakeet.window({ words, startMs: 8000, endMs: 20000 })
+        expect(sent("AI_HEARD")).toHaveLength(1)
         h.engines.parakeet.segment({ text: "w9 w10", startMs: 9000, endMs: 11000 })
         const finals = () =>
             sent("AI_TRANSCRIPT")
@@ -106,8 +105,8 @@ describe("shared song and scripture recognizer", () => {
         expect(finals()[1]).toBe("w15 w16 w17 w18 w19")
 
         h.engines.quick.error("The graphics do not answer")
-        second()
-        expect(h.steps).toContain("skip:80000")
-        expect(h.heard.parakeet).toBe(16 * 16000)
+        expect(h.steps).toContain("easy:false")
+        h.engines.parakeet.segment({ text: "and more", startMs: 61000, endMs: 67000 })
+        expect(finals().pop()).toBe("and more")
     })
 })

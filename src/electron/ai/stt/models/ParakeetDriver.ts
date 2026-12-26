@@ -30,6 +30,7 @@ export class ParakeetDriver implements TranscriptionDriver {
     private audio = new Float32Array(0) // never longer than one window
     private totalSamples = 0
     private sinceDecode = 0
+    private easy = false
     private hop = HOP
     private settledMs = 0 // words before this were already sent as final
     private stopped = false
@@ -39,6 +40,11 @@ export class ParakeetDriver implements TranscriptionDriver {
         const sherpa = this.options.sherpa || loadSherpa(this.options.runtimeDir)
         const file = (name: string) => path.join(this.options.modelDir, name)
         this.recognizer = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { transducer: { encoder: file("encoder.int8.onnx"), decoder: file("decoder.int8.onnx"), joiner: file("joiner.int8.onnx") }, tokens: file("tokens.txt"), modelType: "nemo_transducer", numThreads: THREADS, provider: "cpu" }, decodingMethod: "greedy_search" })
+    }
+    // Every sound is then heard once, which is enough to find a song. The final text would miss words.
+    easeOff(easy: boolean) {
+        this.easy = easy
+        this.hop = easy ? WINDOW : HOP
     }
     // Audio was lost, so what follows does not continue what came before.
     skipAudio(samples: number) {
@@ -99,7 +105,7 @@ export class ParakeetDriver implements TranscriptionDriver {
         const { tokens = [], timestamps = [] } = this.recognizer.getResult(stream)
         // On a slow or busy computer listen less often rather than fall behind.
         const took = ((performance.now() - began) / 1000) * RATE
-        this.hop = Math.min(WINDOW - (SETTLE_MS / 1000) * RATE, Math.max(HOP, Math.round((this.hop + took * 1.5) / 2)))
+        if (!this.easy) this.hop = Math.min(WINDOW - (SETTLE_MS / 1000) * RATE, Math.max(HOP, Math.round((this.hop + took * 1.5) / 2)))
         return tokenWords(tokens, timestamps, startMs)
     }
     private isSilent() {
