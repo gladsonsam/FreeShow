@@ -5,7 +5,7 @@ import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
 import { LocalModelManager } from "../setup/LocalModelManager"
 import { NemotronTranscriber } from "./models/NemotronTranscriber"
-import type { HeardWindow, HeardWord, TranscriberSegment } from "./sttHelper"
+import { plainWord, type HeardWindow, type HeardWord, type TranscriberSegment } from "./sttHelper"
 
 type SttEngine = NemotronTranscriber
 type SegmentListener = (segment: TranscriberSegment) => void
@@ -23,7 +23,6 @@ const HELPERS: Record<Helper, { model: string; event: string }> = {
     quick: { model: "quick-listening", event: "quick_listening" }
 }
 
-const plain = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
 const sanitizeError = (msg: string) => msg.replace(/\s+/g, " ").trim().slice(0, 200)
 
 export class SpeechToText {
@@ -188,7 +187,7 @@ export class SpeechToText {
         this.segmentListeners.forEach((listener) => listener(segment))
 
         this.settledMs = segment.endMs
-        this.settledWord = plain(segment.text.split(/\s+/).pop() || "")
+        this.settledWord = plainWord(segment.text.split(/\s+/).pop() || "")
         if (this.helpers.quick) this.sendQuickWords()
     }
 
@@ -204,7 +203,7 @@ export class SpeechToText {
     private static sendQuickWords() {
         const words = this.quickWords.filter(({ atMs }) => atMs >= this.settledMs)
         // both time the word at the border a little differently
-        if (words.length && plain(words[0].text) === this.settledWord && words[0].atMs - this.settledMs < 300) words.shift()
+        if (words.length && plainWord(words[0].text) === this.settledWord && words[0].atMs - this.settledMs < 300) words.shift()
         const text = words.map((word) => word.text).join(" ")
         sendToMain(ToMain.AI_TRANSCRIPT, { text, interim: true })
         return text
