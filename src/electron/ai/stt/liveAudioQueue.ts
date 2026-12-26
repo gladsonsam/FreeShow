@@ -17,11 +17,6 @@ export class LiveAudioQueue {
         }
         this.flush()
     }
-    /** Sound that is not worth sending. The clock still has to count it. */
-    skip(samples: number) {
-        this.skippedSamples += this.pending.length / 2 + samples
-        this.pending = Buffer.alloc(0)
-    }
     acknowledge() {
         this.busy = false
         this.flush()

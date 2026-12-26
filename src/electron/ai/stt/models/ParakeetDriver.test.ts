@@ -54,6 +54,17 @@ describe("overlapping speech windows", () => {
         const times = onSegment.mock.calls.map(([segment]) => [segment.startMs, segment.endMs])
         times.slice(1).forEach(([start], i) => expect(start).toBe(times[i][1]))
     })
+    it("hears every sound once when that will do", async () => {
+        const { driver, second, onWindow } = setup()
+        await driver.start()
+        for (let n = 1; n <= 12; n++) second(n)
+        driver.easeOff(true)
+        for (let n = 13; n <= 36; n++) second(n)
+        expect(onWindow.mock.calls.map(([{ startMs, endMs }]) => [startMs, endMs]).slice(4)).toEqual([
+            [12000, 24000],
+            [24000, 36000]
+        ])
+    })
     it("starts again after lost audio, on the right clock", async () => {
         const { driver, second, onWindow } = setup()
         await driver.start()
