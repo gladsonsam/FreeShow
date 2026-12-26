@@ -109,9 +109,12 @@ export class AiManager {
             return null
         }
 
+        // Lyrics quote the Bible all the time. While a song is up, only an explicit reference counts.
+        const referencesOnly = this.isSongOnScreen()
+
         // Collections have no verse data of their own. Search their local members
         // while keeping the selected collection for bilingual presentation.
-        const matches = (await Promise.all(activeBibleIds.map((id) => this.bibleDetection(id, textChunk, isCancelled)))).filter((match): match is MatchResult => !!match)
+        const matches = (await Promise.all(activeBibleIds.map((id) => this.bibleDetection(id, textChunk, isCancelled, referencesOnly)))).filter((match): match is MatchResult => !!match)
         if (isCancelled?.()) return null
         const match = matches.find((candidate) => candidate.scriptureMatchType !== "content") || matches.sort((a, b) => (b.confidence || 0) - (a.confidence || 0))[0]
         if (!match) return null
@@ -119,8 +122,7 @@ export class AiManager {
         // reference type matches stays on the active scripture
         if (match.scriptureMatchType !== "content") return match
 
-        // Lyrics quote the Bible all the time. While a song is up, only an explicit reference counts.
-        if (this.isSongOnScreen()) return null
+        if (this.isSongOnScreen()) return null // one may have been put up during the search
 
         let highestConfidence = match.confidence || 0
 

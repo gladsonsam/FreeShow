@@ -18,10 +18,18 @@ const ENGINES: Record<string, { driver: "nemotron" | "whisper" | "parakeet"; mod
 }
 
 type Helper = "lyrics" | "quick"
-const HELPERS: Record<Helper, { model: string; event: string }> = {
-    lyrics: { model: "lyrics-follower", event: "lyrics_follower" },
-    quick: { model: "quick-listening", event: "quick_listening" }
+const HELPERS = {
+    lyrics: { model: "lyrics-follower", event: "lyrics_follower", name: "w2v-BERT 2.0 lyrics" },
+    quick: { model: "quick-listening", event: "quick_listening", name: "Parakeet TDT 0.6b v2 fp16" }
 }
+
+// Quick listening hears all that the slower engine does, for a fraction of the processor time. Once
+// it has listened for long enough to have missed nothing, the slower engine rests until it is needed.
+const TAKE_OVER_MS = 15000
+const QUICK_SETTLE_MS = 5000 // it may hear words this recent once more
+const SEGMENT_MS = 6000
+const SONG_WINDOW_MS = 12000
+const SONG_WINDOW_EVERY_MS = 3000
 
 const sanitizeError = (msg: string) => msg.replace(/\s+/g, " ").trim().slice(0, 200)
 
@@ -39,6 +47,11 @@ export class SpeechToText {
     private static settledMs = 0 // words before this were sent as final text
     private static settledWord = ""
     private static quickWords: HeardWord[] = []
+    private static quickEndMs = 0
+    private static quickSettledMs = 0
+    private static songWindowMs = 0
+    private static resting = false
+    private static restedSamples = 0
     private static segmentListeners = new Set<SegmentListener>()
 
     static async listen(engine: string, options: SttEngineOptions): Promise<{ started: boolean; error?: string }> {
@@ -93,6 +106,7 @@ export class SpeechToText {
             console.error(`${model} stopped:`, message)
             TrainingCapture.event(`${event}_error`, { message: sanitizeError(message) })
             if (this.helpers[kind]?.transcriber === transcriber) delete this.helpers[kind]
+            if (kind === "quick") this.resting = false
             void transcriber.stop(true)
         }
         const onWindow = (window: HeardWindow) => {
@@ -132,13 +146,20 @@ export class SpeechToText {
         this.transcriberEngine = null
         for (const helper of Object.values(this.helpers)) void helper.transcriber.stop(true)
         this.helpers = {}
+        if (this.resting && !discard) this.settleQuickWords(this.quickEndMs)
+        const { resting } = this
+        this.resting = false
+        this.restedSamples = 0
         this.settledMs = 0
         this.settledWord = ""
         this.quickWords = []
+        this.quickEndMs = 0
+        this.quickSettledMs = 0
+        this.songWindowMs = 0
         if (!active) return
 
         try {
-            await active.stop(discard)
+            await active.stop(discard || resting)
         } catch (err) {
             console.error("Error stopping STT engine:", err)
         }
@@ -160,9 +181,17 @@ export class SpeechToText {
                 TrainingCapture.event("transcription_audio_anchor", { transcriptionSessionId: this.trainingSession, ...this.trainingInfo, sampleRate: 16000, receivedSamples: this.trainingSamples, blockSamples: Math.floor(buffer.byteLength / 2), receivedUtcMs: now, annotationStatus: "audio clock anchored at IPC receipt; capture latency uncalibrated" })
             }
         }
-        this.transcriberEngine?.pushAudio(buffer)
+        const samples = Math.floor((buffer?.byteLength || 0) / 2)
+        const { quick } = this.helpers
+        if (quick && quick.startMs !== null && this.trainingSamples / 16 - quick.startMs > TAKE_OVER_MS) this.resting = true
+        if (this.resting) this.restedSamples += samples
+        else {
+            if (this.restedSamples) this.transcriberEngine?.skipAudio(this.restedSamples)
+            this.restedSamples = 0
+            this.transcriberEngine?.pushAudio(buffer)
+        }
         for (const helper of Object.values(this.helpers)) {
-            helper.startMs ??= (this.trainingSamples - Math.floor((buffer?.byteLength || 0) / 2)) / 16
+            helper.startMs ??= (this.trainingSamples - samples) / 16
             helper.transcriber.pushAudio(buffer)
         }
     }
@@ -171,7 +200,14 @@ export class SpeechToText {
         if (ENGINES[engine]) {
             const status = await LocalModelManager.getStatus(engine)
             if (!status.ready) return { error: status.error || "Nemotron could not be initialized" }
-            return { transcriber: new NemotronTranscriber({ ...options }, this.onSegment, this.onError, this.onInterim, ENGINES[engine].driver, this.onWindow) }
+            const onSegment = (segment: TranscriberSegment) => {
+                // what it still had in hand was heard by quick listening too
+                if (!this.resting && !(segment.endMs <= this.quickSettledMs)) this.onSegment(segment)
+            }
+            const onWindow = (window: HeardWindow) => {
+                if (!this.resting) this.onWindow(window)
+            }
+            return { transcriber: new NemotronTranscriber({ ...options }, onSegment, this.onError, this.onInterim, ENGINES[engine].driver, onWindow) }
         }
 
         console.error(`Unknown STT engine: ${engine}`)
@@ -182,7 +218,7 @@ export class SpeechToText {
     static removeSegmentListener = (listener: SegmentListener) => this.segmentListeners.delete(listener)
 
     private static onSegment = (segment: TranscriberSegment) => {
-        TrainingCapture.event("transcript_segment", { transcriptionSessionId: this.trainingSession, ...this.trainingInfo, ...segment, annotationStatus: "machine generated, unverified" })
+        TrainingCapture.event("transcript_segment", { transcriptionSessionId: this.trainingSession, ...this.trainingInfo, ...(this.resting && { model: HELPERS.quick.name }), ...segment, annotationStatus: "machine generated, unverified" })
         sendToMain(ToMain.AI_TRANSCRIPT, segment)
         this.segmentListeners.forEach((listener) => listener(segment))
 
@@ -196,15 +232,34 @@ export class SpeechToText {
     }
 
     private static onQuickWords(words: HeardWord[], endMs: number, latencyMs?: number) {
+        // it did not listen while nobody spoke, so what came before will not change
+        if (this.resting && endMs - this.quickEndMs > QUICK_SETTLE_MS) this.settleQuickWords(this.quickEndMs)
         this.quickWords = words
+        this.quickEndMs = endMs
+        if (this.resting) {
+            if (endMs - QUICK_SETTLE_MS - this.settledMs >= SEGMENT_MS) this.settleQuickWords(endMs - QUICK_SETTLE_MS)
+            if (endMs - this.songWindowMs >= SONG_WINDOW_EVERY_MS) {
+                this.songWindowMs = endMs
+                const startMs = Math.max(0, endMs - SONG_WINDOW_MS)
+                this.onWindow({ words: words.filter(({ atMs }) => atMs >= startMs), startMs, endMs, latencyMs })
+            }
+        }
         const text = this.sendQuickWords()
         TrainingCapture.event("speech_heard", { endMs, latencyMs, text })
     }
-    private static sendQuickWords() {
-        const words = this.quickWords.filter(({ atMs }) => atMs >= this.settledMs)
-        // both time the word at the border a little differently
+    private static unsettledWords(untilMs = Infinity) {
+        const words = this.quickWords.filter(({ atMs }) => atMs >= this.settledMs && atMs < untilMs)
+        // the word at the border can be timed a little differently each time
         if (words.length && plainWord(words[0].text) === this.settledWord && words[0].atMs - this.settledMs < 300) words.shift()
-        const text = words.map((word) => word.text).join(" ")
+        return words.map((word) => word.text).join(" ")
+    }
+    private static settleQuickWords(endMs: number) {
+        const text = this.unsettledWords(endMs)
+        if (text) this.onSegment({ text, startMs: this.settledMs, endMs, language: "en", utteranceEnd: true })
+        this.settledMs = this.quickSettledMs = Math.max(this.settledMs, endMs)
+    }
+    private static sendQuickWords() {
+        const text = this.unsettledWords()
         sendToMain(ToMain.AI_TRANSCRIPT, { text, interim: true })
         return text
     }

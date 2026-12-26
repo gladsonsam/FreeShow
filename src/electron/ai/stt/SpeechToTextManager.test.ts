@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-const h = vi.hoisted(() => ({ steps: [] as string[], engines: {} as Record<string, any> }))
+const h = vi.hoisted(() => ({ steps: [] as string[], engines: {} as Record<string, any>, heard: {} as Record<string, number> }))
 vi.mock("../../training/TrainingCapture", () => ({ TrainingCapture: { event: vi.fn(), audio: vi.fn(), endAudio: vi.fn() } }))
 vi.mock("../../IPC/main", () => ({ sendToMain: vi.fn() }))
 vi.mock("../setup/LocalModelManager", () => ({ LocalModelManager: { getStatus: async () => ({ ready: true }) } }))
@@ -8,12 +8,12 @@ vi.mock("./models/NemotronTranscriber", () => ({
         constructor(
             _options: any,
             private segment: any,
-            _error: any,
+            error: any,
             _interim: any,
             private engine: string,
             window: any
         ) {
-            h.engines[engine] = { segment, window, interim: _interim }
+            h.engines[engine] = { segment, window, error, interim: _interim }
         }
         follow() {}
         async start() {
@@ -23,7 +23,12 @@ vi.mock("./models/NemotronTranscriber", () => ({
             h.steps.push(`stop:${this.engine}`)
             this.segment({ text: "final words", start: 0, end: 2 })
         }
-        pushAudio() {}
+        pushAudio(buffer: Uint8Array) {
+            h.heard[this.engine] = (h.heard[this.engine] || 0) + buffer.length / 2
+        }
+        skipAudio(samples: number) {
+            h.steps.push(`skip:${samples}`)
+        }
     }
 }))
 import { TrainingCapture } from "../../training/TrainingCapture"
@@ -33,6 +38,7 @@ describe("shared song and scripture recognizer", () => {
     afterEach(async () => {
         await SpeechToText.stop()
         h.steps = []
+        h.heard = {}
         vi.mocked(TrainingCapture.event).mockClear()
     })
     it("retains final transcript segments and audio anchors before closing the transcription session", async () => {
@@ -70,5 +76,38 @@ describe("shared song and scripture recognizer", () => {
         // the two time "John" a little differently
         h.engines.parakeet.segment({ text: "Turn to John", startMs: 0, endMs: 2000 })
         expect(shown()).toEqual({ text: "3:16.", interim: true })
+    })
+    it("lets the slower engine rest once quick listening hears everything, and calls it back when that fails", async () => {
+        const second = () => SpeechToText.pushAudio(new Uint8Array(32000))
+        const sent = (channel: string) =>
+            vi
+                .mocked(sendToMain)
+                .mock.calls.filter(([id]) => id === channel)
+                .map(([, data]) => data as any)
+        await SpeechToText.listen("parakeet", {})
+        await vi.waitFor(() => expect(h.steps).toContain("start:lyrics"))
+        vi.mocked(sendToMain).mockClear()
+        for (let i = 0; i < 20; i++) second()
+        expect(h.heard).toMatchObject({ parakeet: 15 * 16000, quick: 20 * 16000 })
+
+        const words = Array.from({ length: 20 }, (_, i) => ({ text: `w${i}`, atMs: i * 1000 }))
+        h.engines.quick.window({ words, startMs: 0, endMs: 20000 })
+        h.engines.quick.window({ words, startMs: 0, endMs: 21000 })
+        expect(sent("AI_HEARD")).toEqual([expect.objectContaining({ words: words.slice(8), startMs: 8000, endMs: 20000 })])
+        // what it says from now on was heard already
+        h.engines.parakeet.segment({ text: "w9 w10", startMs: 9000, endMs: 11000 })
+        const finals = () =>
+            sent("AI_TRANSCRIPT")
+                .filter(({ interim }) => !interim)
+                .map(({ text }) => text)
+        expect(finals()).toEqual(["w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14"])
+        // a long silence: the last words before it are final too
+        h.engines.quick.window({ words: [{ text: "again", atMs: 60000 }], startMs: 56000, endMs: 61000 })
+        expect(finals()[1]).toBe("w15 w16 w17 w18 w19")
+
+        h.engines.quick.error("The graphics do not answer")
+        second()
+        expect(h.steps).toContain("skip:80000")
+        expect(h.heard.parakeet).toBe(16 * 16000)
     })
 })
