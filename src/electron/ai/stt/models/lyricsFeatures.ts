@@ -22,7 +22,7 @@ const cos = Float64Array.from({ length: HALF }, (_, i) => Math.cos((2 * Math.PI 
 const sin = Float64Array.from({ length: HALF }, (_, i) => Math.sin((2 * Math.PI * i) / SIZE))
 const swapped = Uint16Array.from({ length: SIZE }, (_, i) => parseInt(i.toString(2).padStart(9, "0").split("").reverse().join(""), 2))
 
-function transform(re: Float64Array, im: Float64Array) {
+export function transform(re: Float64Array, im: Float64Array) {
     for (let i = 0; i < SIZE; i++) {
         const j = swapped[i]
         if (j <= i) continue

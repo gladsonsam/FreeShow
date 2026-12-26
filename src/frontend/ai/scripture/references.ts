@@ -13,6 +13,9 @@ export function normalizeReferences(text: string, cacheData: BibleCacheData): st
         normalized = normalized.replace(new RegExp(`\\b${plural}\\b`, "giu"), singular)
     }
 
+    // Digits said one by one: "psalm 1 1 9" -> "psalm 119". No other book has a hundred chapters.
+    normalized = normalized.replace(new RegExp(`\\b(${PSALM_PATTERN})\\s+1\\s+([0-5])\\s+(\\d)\\b(?!:)`, "giu"), "$1 1$2$3")
+
     // 3. Inverted structure: "verse 16 of John chapter 3" or "16th verse of John chapter 3" -> "John 3:16"
     const invertedRegex = new RegExp(`\\b(?:(?:${THE_PATTERN})\\s+)?(?:${VERSE_PATTERN})?\\s*(\\d+)\\s+(?:(?:${VERSE_PATTERN})\\s+)?(?:${OF_PATTERN})\\s+([1-3]?\\s*[\\p{L}]+?)(?:\\s+(?:${CHAPTER_PATTERN}))?\\s+(\\d+)\\b`, "giu")
     normalized = normalized.replace(invertedRegex, (_, verse, book, chap) => {
@@ -32,7 +35,7 @@ export function normalizeReferences(text: string, cacheData: BibleCacheData): st
     normalized = normalized.replace(ordinalChapterRegex, "$2 $1")
 
     // 6. Ordinal psalm phrasing: "the 23rd psalm" -> "Psalm 23"
-    const ordinalPsalmRegex = new RegExp(`\\b(?:(?:${THE_PATTERN})\\s+)?(\\d+)\\s+(${PSALM_PATTERN})\\b`, "giu")
+    const ordinalPsalmRegex = new RegExp(`\\b(?:(?:${THE_PATTERN})\\s+)?(\\d+)\\s+(${PSALM_PATTERN})\\b(?!\\s+\\d)`, "giu")
     normalized = normalized.replace(ordinalPsalmRegex, "$2 $1")
 
     // 7. Single-chapter book handler: convert "Philemon verse 6" -> "Philemon 1:6"

@@ -13,6 +13,7 @@
     import { activePage, activePopup, activeTriggerFunction, ai, aiSmartAction, aiSttStatus, autoLyrics, language, mediaDownloads, popupData, settingsTab, special, sttTempDisabled, sttTranscript } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import { audioLevelStore, resolveSttEngine, SpeechToText } from "../../stt/stt"
+    import { AiManager } from "../../manager/AiManager"
     import AiChat from "./AiChat.svelte"
     import AiRing from "./AiRing.svelte"
     import AiTranscription from "./AiTranscription.svelte"
@@ -105,6 +106,7 @@
     const liveSession = new LiveListeningSession(SpeechToText, (next) => {
         state = next
         liveDetectionState.set(next)
+        if (next === "listening") AiManager.prepare()
     })
     $: liveSession.sync({ enabled: !!isEnabled, mic: micDeviceId || "", engine: engineId, paused: $sttTempDisabled || $videoPlaybackPriority })
     $: if (state === "listening" && $aiSttStatus.state === "error") liveSession.fail()

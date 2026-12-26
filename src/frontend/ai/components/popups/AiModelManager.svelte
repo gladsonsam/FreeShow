@@ -69,6 +69,10 @@
     {:else}
         {#key selectedSttEngine}<NemotronOptions engine={selectedSttEngine} />{/key}
         {#if selectedSttEngine === "parakeet"}
+            <HRule title="ai.quick_listening" />
+            <NemotronOptions engine="quick-listening" />
+            <Tip type="info" value="ai.quick_listening_tip" />
+
             <HRule title="ai.lyrics_follower" />
             <NemotronOptions engine="lyrics-follower" />
             <Tip type="info" value="ai.lyrics_follower_tip" />

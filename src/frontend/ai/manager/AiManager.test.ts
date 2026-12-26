@@ -70,6 +70,22 @@ describe("scripture suggestions with bilingual collections", () => {
         expect(publish).toHaveBeenCalledWith(expect.objectContaining({ content: "John 3:16" }))
         ;(outputs as any).set({})
     })
+    it("suggests a reference once while it is still being said, and replaces it as it becomes complete", async () => {
+        ;(ai as any).set({ enabled: true, scripture: { confidence: "ask" } })
+        aiSuggestions.set([])
+        let content = "John 4:1"
+        const search = vi.fn(async (..._: any[]) => ({ type: "scripture", content, confidence: content === "John 4:1" ? 75 : 98 }))
+        h.getCache.mockImplementation(async () => ({ search }))
+        await AiManager.findReference("John 4")
+        expect(search.mock.calls[0][3]).toBe(true) // references only
+        content = "John 4:7"
+        await AiManager.findReference("John 4 verse 7")
+        const [first, ...others] = get(aiSuggestions)
+        expect([first.content, others.length]).toEqual(["John 4:7", 0])
+        aiSuggestions.set([])
+        await AiManager.findReference("John 4 verse 7 says")
+        expect(get(aiSuggestions)).toEqual([])
+    })
     it("only records suggestions in quiet mode", () => {
         ;(ai as any).set({ enabled: true, quiet: true })
         AiManager.newMatch({

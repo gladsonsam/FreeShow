@@ -8,6 +8,7 @@ import { NemotronSetupManager } from "../../setup/models/nemotron"
 import { LyricsFollowerSetupManager } from "../../setup/models/lyricsFollower"
 import { LyricsWhisperSetupManager } from "../../setup/models/lyricsWhisper"
 import { ParakeetSetupManager } from "../../setup/models/parakeet"
+import { QuickListeningSetupManager } from "../../setup/models/quickListening"
 import type { HeardWindow, TranscriberSegment } from "../sttHelper"
 import type { NemotronWorkerRequest, NemotronWorkerResponse } from "./nemotronWorker"
 
@@ -15,7 +16,8 @@ const ENGINES = {
     nemotron: { id: "nemotron", setup: NemotronSetupManager },
     whisper: { id: "lyrics-whisper", setup: LyricsWhisperSetupManager },
     parakeet: { id: "parakeet", setup: ParakeetSetupManager },
-    lyrics: { id: "lyrics-follower", setup: LyricsFollowerSetupManager }
+    lyrics: { id: "lyrics-follower", setup: LyricsFollowerSetupManager },
+    quick: { id: "quick-listening", setup: QuickListeningSetupManager }
 }
 
 const WORKER_START_TIMEOUT = 30000
@@ -62,10 +64,9 @@ export class NemotronTranscriber {
 
     async start() {
         this.modelDir = LocalModelManager.getModelDir(ENGINES[this.engine].id)
-        this.runtimeDir = LocalModelManager.getEngineDir(this.engine === "lyrics" ? "openvino" : "sherpa-onnx")
-        const isLyrics = this.engine === "lyrics"
-        if (!(isLyrics ? isOpenvinoReady : isSherpaRuntimeReady)(this.runtimeDir)) {
-            await (isLyrics ? ensureOpenvino : ensureSherpaRuntime)(this.runtimeDir, ENGINES[this.engine].setup.getDownloadManager())
+        this.runtimeDir = LocalModelManager.getEngineDir(this.onGraphics ? "openvino" : "sherpa-onnx")
+        if (!(this.onGraphics ? isOpenvinoReady : isSherpaRuntimeReady)(this.runtimeDir)) {
+            await (this.onGraphics ? ensureOpenvino : ensureSherpaRuntime)(this.runtimeDir, ENGINES[this.engine].setup.getDownloadManager())
         }
         if (this.stopped) return false
         if (await this.startWorker()) return true
@@ -117,7 +118,11 @@ export class NemotronTranscriber {
         return false
     }
 
-    // lyrics engine only: whether there is a song to follow
+    private get onGraphics() {
+        return this.engine === "lyrics" || this.engine === "quick"
+    }
+
+    // whether there is a song to follow
     follow(following: boolean) {
         this.following = following
         if (this.child) this.post(this.child, { type: "follow", follow: following })
@@ -128,7 +133,7 @@ export class NemotronTranscriber {
         try {
             const { utilityProcess } = require("electron") as typeof import("electron")
             if (!utilityProcess?.fork) return false
-            child = utilityProcess.fork(path.join(__dirname, "./nemotronWorker.js"), [], { serviceName: "FreeShow AI transcription", env: this.engine === "lyrics" ? process.env : getSherpaWorkerEnv(this.runtimeDir) })
+            child = utilityProcess.fork(path.join(__dirname, "./nemotronWorker.js"), [], { serviceName: "FreeShow AI transcription", env: this.onGraphics ? process.env : getSherpaWorkerEnv(this.runtimeDir) })
         } catch (err) {
             console.error("[nemotron] Could not spawn the decode process:", err)
             return false
