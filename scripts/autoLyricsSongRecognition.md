@@ -92,3 +92,11 @@ Actual full October 23 and October 30 recordings have been processed through the
 A previous isolated Electron integration check completed native inference for the actual Jesus Paid It All clip and resolved I hear the Savior say with possible slide 1. Its recording-import UI has since been removed; recorded fixtures belong to the development CLI. The UI fixture contained three songs; the CLI audio runs used the full corpus. The long Whisper service runs exited with SIGTERM before EOF and are retained as partial runs, not full-service successes. No cause for that termination is established. Successful phrase/unit tests do not establish acoustic quality.
 
 Whisper windowing imposes at least a window of acquisition delay and additional CPU inference time. Recognition can lag live audio on slower computers. Unknown-song rejection, melody-only recognition, complete service boundaries and ideal slide timing remain unvalidated. No custom acoustic model has been trained, and no automatic projection is added by song recognition. The separate Teach & Follow arrangement tracker remains available.
+
+### Hearing Bible references at once
+
+Parakeet hears twelve seconds at a time and sends final text in blocks of six seconds, held back three seconds until the words stop changing. That steadies song recognition, but a Bible reference needed about eleven seconds to appear. With the optional quick listening model, `QuickDriver.ts` runs the same Parakeet model on Intel graphics over the last five seconds: at every pause of a quarter of a second, and once a second through unbroken speech (every two while the lyrics follower is at work). Those words go out as interim text and are searched for references right away; quotes are searched for every two seconds.
+
+On fifteen references in the service of 11 December 2026, replayed with the answer time measured on the church PC, all were found, half of them within 0.6 seconds of the last word. Small streaming models (Zipformer, Fast Conformer, Kroko) misheard most of them; streaming Nemotron 0.6b understood them, but needs more processor than that PC has to spare.
+
+Without the model, or without Intel graphics, Parakeet's own unfinished text is used, which takes three to six seconds.

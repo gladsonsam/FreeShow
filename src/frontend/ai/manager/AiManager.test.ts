@@ -84,6 +84,8 @@ describe("scripture suggestions with bilingual collections", () => {
         expect([first.content, others.length]).toEqual(["John 4:7", 0])
         aiSuggestions.set([])
         await AiManager.findReference("John 4 verse 7 says")
+        content = "John 4:1"
+        await AiManager.findReference("John 4 verse 7 says John 4")
         expect(get(aiSuggestions)).toEqual([])
     })
     it("only records suggestions in quiet mode", () => {

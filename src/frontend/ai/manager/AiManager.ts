@@ -222,6 +222,12 @@ export class AiManager {
     private static isStillSaid(match: MatchResult): boolean {
         const key = `${match.type} ${match.scriptureIsNewTranslation ? match.scriptureTranslation : ""} ${match.content}`
         const now = Date.now()
+
+        // Repeating "John 3 verse 16" begins with "John 3", which must not take its place.
+        const chapter = key.split(":")[0]
+        const isRepeat = [...this.lastSaid].some(([other, { at, confidence }]) => other !== key && other.split(":")[0] === chapter && now - at < this.STILL_SAID_MS && confidence > match.confidence)
+        if (isRepeat && match.scriptureMatchType !== "content") return true
+
         const last = this.lastSaid.get(key)
         const isStillSaid = !!last && now - last.at < this.STILL_SAID_MS
         this.lastSaid.set(key, { at: now, confidence: Math.max(match.confidence, isStillSaid ? last.confidence : 0) })
