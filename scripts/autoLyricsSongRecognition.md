@@ -95,7 +95,11 @@ Whisper windowing imposes at least a window of acquisition delay and additional 
 
 ### Hearing Bible references at once
 
-Parakeet hears twelve seconds at a time and sends final text in blocks of six seconds, held back three seconds until the words stop changing. That steadies song recognition, but a Bible reference needed about eleven seconds to appear. With the optional quick listening model, `QuickDriver.ts` runs the same Parakeet model on Intel graphics over the last five seconds: at every pause of a quarter of a second, and once a second through unbroken speech (every two while the lyrics follower is at work). Those words go out as interim text and are searched for references right away; quotes are searched for every two seconds.
+Parakeet hears twelve seconds at a time and sends final text in blocks of six seconds, held back three seconds until the words stop changing. That steadies song recognition, but a Bible reference needed about eleven seconds to appear. With the optional quick listening model, `QuickDriver.ts` runs the same Parakeet model on Intel graphics over the last five seconds: at every pause of a quarter of a second, and once a second through unbroken speech (every three while the lyrics follower is at work). Those words go out as interim text and are searched for references right away; quotes are searched for every two seconds.
+
+After fifteen seconds quick listening has heard everything the slower engine has, and takes over: final text and song windows then come from its words too, and the engine on the processor rests. It is called back if the graphics fail or stop answering. On the church PC the resting engine used five processor cores without a break.
+
+Bible search runs in its own worker (`bibleSearch.worker.ts`). It used to share a thread with the window: on the church PC a passage of 120 words took 3.6 seconds to compare with one Bible, so five minutes of a service froze the window 43% of the time.
 
 On fifteen references in the service of 11 December 2026, replayed with the answer time measured on the church PC, all were found, half of them within 0.6 seconds of the last word. Small streaming models (Zipformer, Fast Conformer, Kroko) misheard most of them; streaming Nemotron 0.6b understood them, but needs more processor than that PC has to spare.
 

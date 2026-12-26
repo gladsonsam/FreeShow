@@ -115,6 +115,7 @@ function isFuzzyMatch(text: string, candidate: string, threshold = 0.82): boolea
 
     // Exact match check first
     if (text.includes(candidate)) return true
+    if (closestDistance(text, candidate) > candidate.length * (1 - threshold)) return false
 
     // Compare similarity across candidate-sized chunks
     for (let i = 0; i <= text.length - candidate.length; i++) {
@@ -123,4 +124,21 @@ function isFuzzyMatch(text: string, candidate: string, threshold = 0.82): boolea
     }
 
     return false
+}
+
+// Fewest edits between the candidate and any part of the text, in one pass. Comparing every part
+// separately takes long enough to hold up the window, and there is nearly never one that fits.
+function closestDistance(text: string, candidate: string): number {
+    const column = Array.from({ length: candidate.length + 1 }, (_, i) => i)
+    let closest = candidate.length
+    for (const letter of text) {
+        let diagonal = 0
+        for (let i = 1; i <= candidate.length; i++) {
+            const distance = Math.min(diagonal + (candidate[i - 1] === letter ? 0 : 1), column[i] + 1, column[i - 1] + 1)
+            diagonal = column[i]
+            column[i] = distance
+        }
+        closest = Math.min(closest, column[candidate.length])
+    }
+    return closest
 }

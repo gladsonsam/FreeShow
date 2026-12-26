@@ -46,7 +46,7 @@ describe("hearing speech as it is said", () => {
         expect(recognize).toHaveBeenCalledTimes(6)
         driver.follow(true)
         await push(60, 100)
-        expect(recognize).toHaveBeenCalledTimes(9)
+        expect(recognize).toHaveBeenCalledTimes(8)
     })
     it("does not double a word that two listens time a little differently", async () => {
         const { driver, push, recognize, heard } = setup()

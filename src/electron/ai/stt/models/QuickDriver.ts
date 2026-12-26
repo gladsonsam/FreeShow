@@ -10,7 +10,7 @@ const SECONDS = 5
 const WINDOW = SECONDS * RATE
 const SHORTEST = RATE / 2
 const HOP = RATE
-const HOP_WHILE_FOLLOWING = 2 * RATE // leaves the graphics to the lyrics follower
+const HOP_WHILE_FOLLOWING = 3 * RATE // leaves the graphics to the lyrics follower
 const PAUSE = RATE / 4
 const QUIET = 0.15 // of the loudest sound lately
 const SILENCE = 0.0003
@@ -18,6 +18,7 @@ const FADE_PER_SECOND = 0.8
 const CUT_MS = 400 // the first word of a window may have lost its beginning
 const SAME_WORD_MS = 200
 const KEEP_MS = 20000
+const STUCK_MS = 15000
 
 export class QuickDriver implements TranscriptionDriver {
     private recognizer: Pick<ParakeetGraphics, "recognize"> | null = null
@@ -98,13 +99,23 @@ export class QuickDriver implements TranscriptionDriver {
                 setTimeout(() => this.next(), 10)
             })
     }
+    // Others rely on this one, so they have to know when the graphics give up.
+    private async recognize(samples: Float32Array) {
+        let timer: NodeJS.Timeout | undefined
+        const stuck = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("The graphics do not answer")), STUCK_MS)))
+        try {
+            return await Promise.race([this.recognizer!.recognize(samples), stuck])
+        } finally {
+            clearTimeout(timer)
+        }
+    }
     private async decode() {
         this.sinceDecode = 0
         this.unheard = 0
         const { arrivedAt } = this
         const endMs = this.totalSamples / (RATE / 1000)
         const startMs = endMs - this.filled / (RATE / 1000)
-        const { tokens, timestamps } = await this.recognizer!.recognize(this.audio.slice(WINDOW - this.filled))
+        const { tokens, timestamps } = await this.recognize(this.audio.slice(WINDOW - this.filled))
         const heard = tokenWords(tokens, timestamps, startMs)
         const cut = this.words.some(({ atMs }) => atMs < startMs + CUT_MS) ? startMs + CUT_MS : startMs
         const before = this.words.filter(({ atMs }) => atMs < cut && atMs > endMs - KEEP_MS)

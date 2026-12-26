@@ -118,6 +118,11 @@ export class NemotronTranscriber {
         return false
     }
 
+    // the next sound does not follow on from the last
+    skipAudio(samples: number) {
+        this.audioQueue.skip(samples)
+    }
+
     private get onGraphics() {
         return this.engine === "lyrics" || this.engine === "quick"
     }
