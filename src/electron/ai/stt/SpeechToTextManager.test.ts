@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-const h = vi.hoisted(() => ({ steps: [] as string[] }))
+const h = vi.hoisted(() => ({ steps: [] as string[], engines: {} as Record<string, any> }))
 vi.mock("../../training/TrainingCapture", () => ({ TrainingCapture: { event: vi.fn(), audio: vi.fn(), endAudio: vi.fn() } }))
 vi.mock("../../IPC/main", () => ({ sendToMain: vi.fn() }))
 vi.mock("../setup/LocalModelManager", () => ({ LocalModelManager: { getStatus: async () => ({ ready: true }) } }))
@@ -10,8 +10,12 @@ vi.mock("./models/NemotronTranscriber", () => ({
             private segment: any,
             _error: any,
             _interim: any,
-            private engine: string
-        ) {}
+            private engine: string,
+            window: any
+        ) {
+            h.engines[engine] = { segment, window, interim: _interim }
+        }
+        follow() {}
         async start() {
             h.steps.push(`start:${this.engine}`)
         }
@@ -23,6 +27,7 @@ vi.mock("./models/NemotronTranscriber", () => ({
     }
 }))
 import { TrainingCapture } from "../../training/TrainingCapture"
+import { sendToMain } from "../../IPC/main"
 import { SpeechToText } from "./SpeechToTextManager"
 describe("shared song and scripture recognizer", () => {
     afterEach(async () => {
@@ -46,5 +51,24 @@ describe("shared song and scripture recognizer", () => {
         await SpeechToText.listen("lyrics-whisper", {})
         expect(h.steps).toEqual(["start:nemotron", "stop:nemotron", "start:whisper"])
         expect(SpeechToText.transcriberEngine).toBeTruthy()
+    })
+    it("passes on quickly heard words, but only those after the last final text", async () => {
+        await SpeechToText.listen("parakeet", {})
+        await vi.waitFor(() => expect(h.steps).toContain("start:lyrics"))
+        SpeechToText.pushAudio(new Uint8Array(32000))
+        const shown = () => vi.mocked(sendToMain).mock.lastCall![1]
+        const said = [
+            { text: "turn", atMs: 1000 },
+            { text: "to", atMs: 1300 },
+            { text: "John", atMs: 2010 },
+            { text: "3:16.", atMs: 2600 }
+        ]
+        h.engines.quick.window({ words: said, startMs: 0, endMs: 3000 })
+        expect(shown()).toEqual({ text: "turn to John 3:16.", interim: true })
+        h.engines.parakeet.interim("turn")
+        expect(shown()).toEqual({ text: "turn to John 3:16.", interim: true })
+        // the two time "John" a little differently
+        h.engines.parakeet.segment({ text: "Turn to John", startMs: 0, endMs: 2000 })
+        expect(shown()).toEqual({ text: "3:16.", interim: true })
     })
 })

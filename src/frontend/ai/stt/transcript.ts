@@ -28,6 +28,8 @@ interface PushedWord {
 export class Transcript {
     private static readonly MAX_TRANSCRIPT_CHARS = 10000
     private static readonly INTERIM_DEBOUNCE_MS = 350
+    private static readonly MIN_SEARCH_INTERVAL_MS = 2000 // searching every verse for a quote takes a while
+    private static lastProcessedAt = 0
 
     static heard(window: Parameters<typeof songRecognitionController.receiveWindow>[0]) {
         if (get(ai).enabled && !get(videoPlaybackPriority)) songRecognitionController.receiveWindow(window)
@@ -57,10 +59,17 @@ export class Transcript {
         if (this.interimTimeout) clearTimeout(this.interimTimeout)
 
         if (part.interim) {
-            this.interimTimeout = setTimeout(() => {
-                this.interimTimeout = null
-                this.processPendingChunk()
-            }, this.INTERIM_DEBOUNCE_MS)
+            // a spoken reference is worth showing before the sentence is over
+            const before = get(sttTranscript).finalized.trim().split(/\s+/).slice(-this.OVERLAP_WORDS).join(" ")
+            if (textPart) void AiManager.findReference(`${before} ${textPart}`.trim())
+
+            this.interimTimeout = setTimeout(
+                () => {
+                    this.interimTimeout = null
+                    this.processPendingChunk()
+                },
+                Math.max(this.INTERIM_DEBOUNCE_MS, this.lastProcessedAt + this.MIN_SEARCH_INTERVAL_MS - Date.now())
+            )
         } else {
             this.interimTimeout = null
             this.processPendingChunk()
@@ -84,6 +93,7 @@ export class Transcript {
 
     private static processPendingChunk() {
         if (get(videoPlaybackPriority)) return
+        this.lastProcessedAt = Date.now()
         const chunk = this.getTranscriptChunk()
         if (chunk.newWordsCount === 0) return
 

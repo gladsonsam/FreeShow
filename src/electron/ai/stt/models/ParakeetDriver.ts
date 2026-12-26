@@ -77,13 +77,19 @@ export class ParakeetDriver implements TranscriptionDriver {
         this.options.onWindow?.({ words, startMs, endMs })
 
         const settled = last ? endMs : endMs - SETTLE_MS
-        if (!last && settled - this.settledMs < SEGMENT_MS) return
+        if (!last && settled - this.settledMs < SEGMENT_MS) return this.reportRest(words)
         const text = words
             .filter(({ atMs }) => atMs >= this.settledMs && (last || atMs < settled))
             .map((word) => word.text)
             .join(" ")
         if (text) this.options.onSegment({ text, startMs: this.settledMs, endMs: settled, language: "en", utteranceEnd: true })
         this.settledMs = settled
+        this.reportRest(last ? [] : words)
+    }
+    // What was heard after the last final text, so nothing has to wait for it.
+    private reportRest(words: HeardWord[]) {
+        const rest = words.filter(({ atMs }) => atMs >= this.settledMs)
+        this.options.onInterim?.(rest.map(({ text }) => text).join(" "))
     }
     private recognize(startMs: number) {
         const began = performance.now()

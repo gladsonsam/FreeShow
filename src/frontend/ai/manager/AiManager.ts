@@ -55,6 +55,17 @@ export class AiManager {
         }
     }
 
+    // Only looks for a spoken book and chapter, which is quick enough to do at every word.
+    static async findReference(text: string) {
+        if (get(videoPlaybackPriority)) return
+        this.triggerBackgroundPreload()
+
+        for (const id of this.getActiveBibleIds()) {
+            const match = await this.bibleDetection(id, text, () => get(videoPlaybackPriority), true)
+            if (match) return this.newMatch(match)
+        }
+    }
+
     private static async stringDetection(textChunk: string, isCancelled?: () => boolean) {
         const scriptureMatch = await this.globalBibleDetection(textChunk, isCancelled)
         if (scriptureMatch) return scriptureMatch
@@ -66,13 +77,19 @@ export class AiManager {
     }
 
     private static isPreloadStarted: boolean = false
+    /** Has the Bibles ready before the first reference is said. */
+    static prepare() {
+        this.triggerBackgroundPreload()
+    }
     private static triggerBackgroundPreload() {
         if (this.isPreloadStarted) return
-        this.isPreloadStarted = true
 
         // load scriptures
         const localScriptureIds = this.getLocalScriptureIds()
-        BibleCacheManager.preloadAllInBackground(localScriptureIds)
+        if (!localScriptureIds.length) return
+        this.isPreloadStarted = true
+        const active = this.getActiveBibleIds()
+        BibleCacheManager.preloadAllInBackground([...active, ...localScriptureIds.filter((id) => !active.includes(id))])
     }
 
     private static getLocalScriptureIds() {
@@ -83,12 +100,9 @@ export class AiManager {
 
     private static scriptureAlerted: boolean = false
     private static async globalBibleDetection(textChunk: string, isCancelled?: () => boolean) {
-        let activeBibleId = get(drawerTabsData)?.scripture?.activeSubTab
-        if (!activeBibleId) return null
+        if (!get(drawerTabsData)?.scripture?.activeSubTab) return null
 
-        const scriptureData = get(scriptures)[activeBibleId]
-        const localIds = new Set(this.getLocalScriptureIds())
-        const activeBibleIds = [...new Set(scriptureData?.collection?.versions || [activeBibleId])].filter((id) => localIds.has(id))
+        const activeBibleIds = this.getActiveBibleIds()
         if (!activeBibleIds.length) {
             if (!this.scriptureAlerted && !get(ai).quiet) newToast("Please use a local Bible instead of an API Bible for the auto detection!")
             this.scriptureAlerted = true
@@ -127,17 +141,25 @@ export class AiManager {
         return match
     }
 
+    private static getActiveBibleIds(): string[] {
+        const activeBibleId = get(drawerTabsData)?.scripture?.activeSubTab
+        if (!activeBibleId) return []
+
+        const localIds = new Set(this.getLocalScriptureIds())
+        return [...new Set<string>(get(scriptures)[activeBibleId]?.collection?.versions || [activeBibleId])].filter((id) => localIds.has(id))
+    }
+
     private static isSongOnScreen() {
         const slide = getActiveLyricsOutput(get(outputs))?.slide
         const category = slide?.id ? get(shows)[slide.id]?.category || "" : ""
         return category === "song" || get(categories)[category]?.icon === "song"
     }
 
-    private static async bibleDetection(id: string, textChunk: string, isCancelled?: () => boolean) {
+    private static async bibleDetection(id: string, textChunk: string, isCancelled?: () => boolean, referencesOnly = false) {
         const bibleCache = await BibleCacheManager.getCache(id)
         if (!bibleCache || isCancelled?.()) return null
 
-        const match = await bibleCache.search(textChunk, AiManager.liveContent, isCancelled)
+        const match = await bibleCache.search(textChunk, AiManager.liveContent, isCancelled, referencesOnly)
         if (!match) return null
 
         match.scriptureTranslation = id
@@ -151,6 +173,7 @@ export class AiManager {
         if (match.type === "scripture" && AiManager.liveContent === match.content) return
 
         if (match.type !== "scripture" && match.type !== "scripture_version") return // WIP only scripture is implemented
+        if (this.isStillSaid(match)) return
 
         let suggestionDraft: any = {
             id: uid(5),
@@ -190,6 +213,19 @@ export class AiManager {
 
         const suggestion = { ...suggestionDraft, action: "present", trigger }
         this.addSuggestion(suggestion)
+    }
+
+    // The same words are searched again while more is said. That is not a new suggestion, also
+    // when the operator has dismissed it meanwhile.
+    private static STILL_SAID_MS = 10000
+    private static lastSaid = new Map<string, { at: number; confidence: number }>()
+    private static isStillSaid(match: MatchResult): boolean {
+        const key = `${match.type} ${match.scriptureIsNewTranslation ? match.scriptureTranslation : ""} ${match.content}`
+        const now = Date.now()
+        const last = this.lastSaid.get(key)
+        const isStillSaid = !!last && now - last.at < this.STILL_SAID_MS
+        this.lastSaid.set(key, { at: now, confidence: Math.max(match.confidence, isStillSaid ? last.confidence : 0) })
+        return isStillSaid && match.confidence <= last.confidence
     }
 
     private static alreadySuggested(match: MatchResult): boolean {
@@ -284,6 +320,10 @@ export class AiManager {
 
             // remove duplicate suggestions
             active = active.filter((a) => a.id !== content.id && a.content !== content.content)
+
+            // "John 3" and a moment later "verse 16" is one reference
+            const chapter = content.content.split(":")[0]
+            active = active.filter((a) => now - a.timestamp > 2000 || a.content.split(":")[0] !== chapter)
 
             return [content, ...active].slice(0, this.SUGGESTION_LIMIT)
         })

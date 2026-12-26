@@ -1,6 +1,7 @@
 import { constants, setPriority } from "node:os"
 import { LyricsDriver } from "./LyricsDriver"
 import { ParakeetDriver } from "./ParakeetDriver"
+import { QuickDriver } from "./QuickDriver"
 import { WhisperLyricsDriver } from "./WhisperLyricsDriver"
 import type { TranscriptionDriver } from "../sttHelper"
 import { NemotronDriver, type NemotronWorkerRequest, type NemotronWorkerResponse } from "./NemotronDriver"
@@ -35,13 +36,13 @@ if (parentPort) {
                     onWindow: (window: import("../sttHelper").HeardWindow) => post({ type: "window", window }),
                     onError: (message: string) => post({ type: "error", message })
                 }
-                driver = data.engine === "lyrics" ? new LyricsDriver(options) : data.engine === "parakeet" ? new ParakeetDriver(options) : data.engine === "whisper" ? new WhisperLyricsDriver(options) : new NemotronDriver(options)
+                driver = data.engine === "lyrics" ? new LyricsDriver(options) : data.engine === "quick" ? new QuickDriver(options) : data.engine === "parakeet" ? new ParakeetDriver(options) : data.engine === "whisper" ? new WhisperLyricsDriver(options) : new NemotronDriver(options)
                 await driver.start()
                 post({ type: "ready" })
             } else if (data.type === "follow") {
-                if (driver instanceof LyricsDriver) driver.follow(data.follow)
+                if (driver instanceof LyricsDriver || driver instanceof QuickDriver) driver.follow(data.follow)
             } else if (data.type === "audio") {
-                if (data.skippedSamples && (driver instanceof WhisperLyricsDriver || driver instanceof ParakeetDriver || driver instanceof LyricsDriver)) driver.skipAudio(data.skippedSamples)
+                if (data.skippedSamples && (driver instanceof WhisperLyricsDriver || driver instanceof ParakeetDriver || driver instanceof LyricsDriver || driver instanceof QuickDriver)) driver.skipAudio(data.skippedSamples)
                 driver?.pushAudio(data.data)
                 post({ type: "audio-ready" })
             } else if (data.type === "stop") {

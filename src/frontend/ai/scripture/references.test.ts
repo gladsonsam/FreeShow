@@ -33,6 +33,11 @@ describe("normalizeReferences - Multilingual", () => {
         expect(normalizeReferences("turn with me to John chapter 3 verse 16", mockCacheData)).toBe("turn with me to John 3:16")
         expect(normalizeReferences("as it says in 1 Jean 1 verset 9", mockCacheData)).toBe("as it says in 1 Jean 1:9")
     })
+    it("reads psalm numbers said digit by digit, or repeated", () => {
+        expect(normalizeReferences("psalms 1 1 9 verse 18", mockCacheData)).toBe("Psalm 119:18")
+        expect(normalizeReferences("51 psalms 51 verse 15", mockCacheData)).toBe("51 Psalm 51:15")
+        expect(normalizeReferences("the 23 psalm", mockCacheData)).toBe("psalm 23")
+    })
     it("normalizes spoken French references", () => {
         // "Jean chapitre trois verset seize"
         const numbersNormalized = normalizeNumbers("Jean chapitre trois verset seize")

@@ -18,7 +18,7 @@ export async function aiHandleLocalSetup(data: AiSetupOptions): Promise<boolean>
     return actions[action]?.() ?? false
 }
 
-const SPEECH_MODELS = ["nemotron", "lyrics-whisper", "parakeet", "lyrics-follower"]
+const SPEECH_MODELS = ["nemotron", "lyrics-whisper", "parakeet", "lyrics-follower", "quick-listening"]
 const BIN_DIR = path.join(app.getPath("userData"), "bin")
 
 export class LocalModelManager {
@@ -27,6 +27,7 @@ export class LocalModelManager {
         if (engineId === "lyrics-whisper") return require("./models/lyricsWhisper").LyricsWhisperSetupManager
         if (engineId === "parakeet") return require("./models/parakeet").ParakeetSetupManager
         if (engineId === "lyrics-follower") return require("./models/lyricsFollower").LyricsFollowerSetupManager
+        if (engineId === "quick-listening") return require("./models/quickListening").QuickListeningSetupManager
         if (engineId === "nemotron") return require("./models/nemotron").NemotronSetupManager
         return null
     }

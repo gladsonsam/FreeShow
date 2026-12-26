@@ -5,6 +5,8 @@ import { normalizeNumbers } from "./numbers"
 import { normalizeBookName, RANGE_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
 import { normalizeReferences } from "./references"
 
+const MAX_BONUS = 1.6 * 1.25 // exact phrase, in the verse on screen
+
 export class BibleSearchDetector {
     constructor(private cacheData: BibleCacheData) {}
 
@@ -143,7 +145,7 @@ export class BibleSearchDetector {
     }
 
     // Calculates sequential phrase / n-gram match between input tokens and verse tokens
-    private computePhraseMatch(verseId: number, queryWordIds: number[]): { bonus: number; maxRun: number; matchingBigrams: number } {
+    private computePhraseMatch(verseId: number, queryWordIds: number[], queryPositions: Map<number, number[]>): { bonus: number; maxRun: number; matchingBigrams: number } {
         if (queryWordIds.length < 2) return { bonus: 1.0, maxRun: queryWordIds.length, matchingBigrams: 0 }
 
         const start = this.cacheData.verseTokensOffsets[verseId]
@@ -155,31 +157,21 @@ export class BibleSearchDetector {
 
         // Find the longest contiguous matching sub-sequence of query tokens within the verse
         let maxRun = 0
+        const matchedPairs = new Set<number>()
         for (let i = start; i < end; i++) {
-            for (let j = 0; j < qLen; j++) {
-                if (this.cacheData.verseTokens[i] === queryWordIds[j]) {
-                    let run = 1
-                    while (i + run < end && j + run < qLen && this.cacheData.verseTokens[i + run] === queryWordIds[j + run]) {
-                        run++
-                    }
-                    if (run > maxRun) maxRun = run
+            for (const j of queryPositions.get(this.cacheData.verseTokens[i]) || []) {
+                let run = 1
+                while (i + run < end && j + run < qLen && this.cacheData.verseTokens[i + run] === queryWordIds[j + run]) {
+                    run++
                 }
+                if (run > maxRun) maxRun = run
+                if (run > 1) matchedPairs.add(j)
             }
         }
 
-        // Count matching bigrams (adjacent word pairs)
-        let matchingBigrams = 0
+        // Adjacent word pairs of the query that are also adjacent in the verse
         const totalBigrams = qLen - 1
-        for (let j = 0; j < totalBigrams; j++) {
-            const w1 = queryWordIds[j]
-            const w2 = queryWordIds[j + 1]
-            for (let i = start; i < end - 1; i++) {
-                if (this.cacheData.verseTokens[i] === w1 && this.cacheData.verseTokens[i + 1] === w2) {
-                    matchingBigrams++
-                    break
-                }
-            }
-        }
+        const matchingBigrams = matchedPairs.size
 
         // Exact full phrase match
         if (maxRun === qLen) return { bonus: 1.6, maxRun, matchingBigrams }
@@ -358,6 +350,10 @@ export class BibleSearchDetector {
         const currentVerseId = currentlyOutputted ? this.cacheData.verseToIdMap.get(currentlyOutputted.toLowerCase()) : undefined
         const queryWords = new Set(highValueTokensWithWeight.map((item) => item.wordId))
         const queryWordIds = inputTokens.map((t) => this.cacheData.vocabToIdMap.get(t) ?? -1)
+        const queryPositions = new Map<number, number[]>()
+        queryWordIds.forEach((wordId, index) => {
+            if (!queryPositions.get(wordId)?.push(index)) queryPositions.set(wordId, [index])
+        })
 
         for (const [verseId, accumulatedIdf] of candidateScores.entries()) {
             const matchCount = candidateMatchedCount.get(verseId) || 0
@@ -377,8 +373,13 @@ export class BibleSearchDetector {
 
             scoreRatio = Math.min(scoreRatio, 1.0)
 
+            // Most verses share a few common words. Skip those that cannot reach the threshold
+            // even with every bonus, before the costly comparison of phrases.
+            const isNear = isCurrent || upcomingDist === 1
+            if (scoreRatio * MAX_BONUS * Math.min(1, accumulatedIdf / (isNear ? 8 : 10)) < (isNear ? 0.18 : 0.28)) continue
+
             // Bonus for phrase / consecutive word matches vs scattered words
-            const phraseMatch = this.computePhraseMatch(verseId, queryWordIds)
+            const phraseMatch = this.computePhraseMatch(verseId, queryWordIds, queryPositions)
             scoreRatio *= phraseMatch.bonus
 
             // For short inputs (e.g. 4 tokens like "In the beginning God"), require consecutive phrase match (at least 3 contiguous tokens or exact match)
@@ -482,7 +483,7 @@ export class BibleSearchDetector {
     }
 
     private readonly DEBUG_MODE = false
-    public async search(transcript: string, currentlyOutputted: string, isCancelled?: () => boolean): Promise<MatchResult | null> {
+    public async search(transcript: string, currentlyOutputted: string, isCancelled?: () => boolean, referencesOnly = false): Promise<MatchResult | null> {
         if (this.DEBUG_MODE) console.log("[DETECTION] Starting search with transcript:", transcript)
         if (isCancelled?.()) return null
 
@@ -502,12 +503,17 @@ export class BibleSearchDetector {
 
         if (isCancelled?.()) return null
 
+        // explicit book/chapter/verse reference has priority, and must not wait for the text search
+        if (refMatch && refMatch.confidence >= 75) return refMatch
+        if (referencesOnly) return null
+
         // 1. Run active-context and fresh-context evaluations simultaneously
+        const hasMishearings = mishearingsCorrected !== transcript.toLowerCase()
         const activeRawPromise = this.findContentMatch(transcript, currentlyOutputted, isCancelled)
-        const activeMishearingPromise = this.findContentMatch(mishearingsCorrected, currentlyOutputted, isCancelled)
+        const activeMishearingPromise = hasMishearings ? this.findContentMatch(mishearingsCorrected, currentlyOutputted, isCancelled) : activeRawPromise
 
         const freshRawPromise = currentlyOutputted ? this.findContentMatch(transcript, null, isCancelled) : Promise.resolve(null)
-        const freshMishearingPromise = currentlyOutputted ? this.findContentMatch(mishearingsCorrected, null, isCancelled) : Promise.resolve(null)
+        const freshMishearingPromise = currentlyOutputted && hasMishearings ? this.findContentMatch(mishearingsCorrected, null, isCancelled) : freshRawPromise
 
         const [activeRaw, activeMishearing, freshRaw, freshMishearing] = await Promise.all([activeRawPromise, activeMishearingPromise, freshRawPromise, freshMishearingPromise])
 
@@ -527,9 +533,6 @@ export class BibleSearchDetector {
         }
 
         if (this.DEBUG_MODE) console.log("[DETECTION] Best content match:", bestContentMatch)
-
-        // explicit book/chapter/verse reference has priority
-        if (refMatch && refMatch.confidence >= 75) return refMatch
 
         return bestContentMatch || null
     }
