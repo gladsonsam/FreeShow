@@ -3,8 +3,19 @@ import { svelte, vitePreprocess } from "@sveltejs/vite-plugin-svelte"
 
 const production = process.env.NODE_ENV === "production"
 
+// Vite 4 hands the packed code of an inline worker to the browser as bytes in a string, which garbles
+// every character outside ASCII and can stop the worker from starting. Vite 5 decodes it like this.
+const readableInlineWorkers = {
+    name: "readable-inline-workers",
+    transform(code, id) {
+        if (!id.includes("?worker&inline") || !code.includes("[atob(encodedJs)]")) return
+        return { code: code.replace("[atob(encodedJs)]", "[Uint8Array.from(atob(encodedJs), (c) => c.charCodeAt(0))]"), map: null }
+    }
+}
+
 export default defineConfig({
     plugins: [
+        readableInlineWorkers,
         svelte({
             preprocess: vitePreprocess(),
             compilerOptions: {
