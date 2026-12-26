@@ -27,6 +27,8 @@ export interface HeardLetters {
     costs: Uint8Array // one row of the alphabet per frame
 }
 
+export const plainWord = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
+
 export interface TranscriptionDriver {
     start(): Promise<void>
     stop(): Promise<void>

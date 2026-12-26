@@ -1,6 +1,6 @@
 // Hears speech as it is said, for Bible references. It listens to the last few seconds again and
 // again: at every short pause, since that is where a reference ends, and otherwise once a second.
-import type { DriverCallbacks, HeardWindow, HeardWord, TranscriptionDriver } from "../sttHelper"
+import { plainWord, type DriverCallbacks, type HeardWindow, type HeardWord, type TranscriptionDriver } from "../sttHelper"
 import { int16ToFloat32 } from "./NemotronDriver"
 import { tokenWords } from "./ParakeetDriver"
 import { ParakeetGraphics } from "./ParakeetGraphics"
@@ -16,6 +16,7 @@ const QUIET = 0.15 // of the loudest sound lately
 const SILENCE = 0.0003
 const FADE_PER_SECOND = 0.8
 const CUT_MS = 400 // the first word of a window may have lost its beginning
+const SAME_WORD_MS = 200
 const KEEP_MS = 20000
 
 export class QuickDriver implements TranscriptionDriver {
@@ -106,7 +107,12 @@ export class QuickDriver implements TranscriptionDriver {
         const { tokens, timestamps } = await this.recognizer!.recognize(this.audio.slice(WINDOW - this.filled))
         const heard = tokenWords(tokens, timestamps, startMs)
         const cut = this.words.some(({ atMs }) => atMs < startMs + CUT_MS) ? startMs + CUT_MS : startMs
-        this.words = [...this.words.filter(({ atMs }) => atMs < cut && atMs > endMs - KEEP_MS), ...heard.filter(({ atMs }) => atMs >= cut)]
+        const before = this.words.filter(({ atMs }) => atMs < cut && atMs > endMs - KEEP_MS)
+        const after = heard.filter(({ atMs }) => atMs >= cut)
+        // two listens time a word a little differently, so one can be on both sides of the cut
+        const last = before[before.length - 1]
+        if (last && after.length && after[0].atMs - last.atMs < SAME_WORD_MS && plainWord(after[0].text) === plainWord(last.text)) before.pop()
+        this.words = [...before, ...after]
         this.options.onWindow?.({ words: this.words, startMs: Math.min(startMs, this.words[0]?.atMs ?? startMs), endMs, latencyMs: Math.round(performance.now() - arrivedAt) })
     }
 }

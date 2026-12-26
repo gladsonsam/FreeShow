@@ -48,6 +48,26 @@ describe("hearing speech as it is said", () => {
         await push(60, 100)
         expect(recognize).toHaveBeenCalledTimes(9)
     })
+    it("does not double a word that two listens time a little differently", async () => {
+        const { driver, push, recognize, heard } = setup()
+        await driver.start()
+        const at = (words: [string, number][]) => ({ tokens: words.map(([text]) => ` ${text}`), timestamps: words.map(([, time]) => time) })
+        const first: [string, number][] = [
+            ["Psalms", 0.4],
+            ["one", 1.34],
+            ["one", 1.7]
+        ]
+        recognize.mockImplementation(async () => at(first))
+        await push(50, 5)
+        const second: [string, number][] = [
+            ["one", 0.42],
+            ["one", 0.8],
+            ["nine", 1.2]
+        ]
+        recognize.mockImplementation(async () => at(second))
+        await push(10, 5) // the window now begins at one second
+        expect(heard()).toEqual(["Psalms", "one", "one", "nine"])
+    })
     it("keeps words that have left the short window, once each", async () => {
         const { driver, push, heard } = setup()
         await driver.start()
