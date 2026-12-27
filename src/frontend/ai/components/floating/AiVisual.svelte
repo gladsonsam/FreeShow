@@ -11,10 +11,12 @@
     export let label = "ai.transcription"
 
     let displayedAudioLevel = 0
-    let animationFrameId: number
+    let updateTimer: ReturnType<typeof setTimeout> | null = null
 
-    // Adjust smoothing factor (0.05 = super smooth/slow, 0.3 = fast/snappy)
-    const SMOOTHING_FACTOR = 0.15
+    // It listens for hours, so the level moves a few times a second and nothing else does: drawing
+    // this at the full frame rate kept the whole window busy.
+    const UPDATE_MS = 125
+    const SMOOTHING_FACTOR = 0.6
 
     function updateLevel() {
         const target = $audioLevelStore
@@ -24,28 +26,28 @@
         // Stop loop when audio has settled back to zero
         if (target === 0 && displayedAudioLevel < 0.005) {
             displayedAudioLevel = 0
-            animationFrameId = 0
+            updateTimer = null
             return
         }
 
-        animationFrameId = requestAnimationFrame(updateLevel)
+        updateTimer = setTimeout(updateLevel, UPDATE_MS)
     }
 
     // Wake up animation loop only when audio level changes and is non-zero
     $: if (state === "listening" && $audioLevelStore > 0) {
-        if (!animationFrameId) {
+        if (!updateTimer) {
             updateLevel()
         }
     } else if (state !== "listening") {
-        if (animationFrameId) {
-            cancelAnimationFrame(animationFrameId)
-            animationFrameId = 0
+        if (updateTimer) {
+            clearTimeout(updateTimer)
+            updateTimer = null
             displayedAudioLevel = 0
         }
     }
 
     onDestroy(() => {
-        if (animationFrameId) cancelAnimationFrame(animationFrameId)
+        if (updateTimer) clearTimeout(updateTimer)
     })
 </script>
 
@@ -201,10 +203,6 @@
         filter: blur(8px) saturate(calc(0.4 + var(--audio-level) * 1.8));
         opacity: calc(0.65 + var(--audio-level) * 0.35);
         transform: scale(calc(0.92 + var(--audio-level) * 0.25));
-        animation: cloudDrift 8s ease-in-out infinite alternate;
-        transition:
-            opacity 0.2s ease,
-            filter 0.2s ease;
     }
 
     .floating-trigger:hover .smoky-audio-visualizer::before {
@@ -236,10 +234,6 @@
             inset 0 0 10px rgba(255, 255, 255, calc(0.2 + var(--audio-level) * 0.4)),
             0 0 calc(6px + var(--audio-level) * 20px) rgba(0, 210, 255, calc(0.3 + var(--audio-level) * 0.5));
         mix-blend-mode: screen;
-        will-change: transform, rotate, opacity;
-        transition:
-            transform 60ms linear,
-            opacity 60ms linear;
     }
 
     .smoke-layer.layer-1 {
@@ -251,7 +245,6 @@
         clip-path: polygon(50% 0%, 88% 22%, 100% 62%, 72% 100%, 26% 92%, 0% 54%, 16% 18%);
         filter: blur(0.1px);
         transform: translate(-1px, -1px) scale(calc(1 + var(--audio-level) * 1.05));
-        animation: crystalTurn 7s ease-in-out infinite;
     }
 
     .smoke-layer.layer-2 {
@@ -261,7 +254,6 @@
         opacity: calc(0.6 + var(--audio-level) * 0.4);
         filter: blur(1px);
         transform: translate(4px, 2px) scale(calc(0.92 + var(--audio-level) * 0.9));
-        animation: cloudTurnReverse 9s ease-in-out infinite alternate;
     }
 
     .smoke-layer.layer-3 {
@@ -272,7 +264,6 @@
         border-radius: 62% 38% 57% 43% / 42% 58% 40% 60%;
         filter: blur(2.5px);
         transform: translate(-4px, 4px) scale(calc(0.9 + var(--audio-level) * 0.72));
-        animation: cloudTurn 11s ease-in-out infinite alternate;
     }
 
     .smoke-layer.layer-4 {
@@ -283,57 +274,6 @@
         border-radius: 48% 52% 36% 64% / 62% 38% 58% 42%;
         filter: blur(4.5px);
         transform: translate(3px, -2px) scale(calc(0.88 + var(--audio-level) * 0.58));
-        animation: cloudTurnReverse 14s ease-in-out infinite alternate;
-    }
-
-    @keyframes crystalTurn {
-        0%,
-        100% {
-            rotate: -8deg;
-        }
-        50% {
-            rotate: 22deg;
-        }
-    }
-
-    @keyframes cloudTurn {
-        0% {
-            rotate: -12deg;
-        }
-        100% {
-            rotate: 18deg;
-        }
-    }
-
-    @keyframes cloudTurnReverse {
-        0% {
-            rotate: 16deg;
-        }
-        100% {
-            rotate: -14deg;
-        }
-    }
-
-    @keyframes cloudDrift {
-        0% {
-            rotate: -8deg;
-            translate: -2px 1px;
-        }
-        50% {
-            rotate: 8deg;
-            translate: 2px -1px;
-        }
-        100% {
-            rotate: 15deg;
-            translate: -1px 2px;
-        }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .smoky-audio-visualizer::before,
-        .smoke-layer {
-            animation: none;
-        }
     }
 
     .spinner {
