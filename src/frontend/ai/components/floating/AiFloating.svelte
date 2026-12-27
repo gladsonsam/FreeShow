@@ -112,7 +112,7 @@
     $: if (state === "listening" && $aiSttStatus.state === "error") liveSession.fail()
 
     $: detection = detectionState(!!isEnabled, $sttTempDisabled, $videoPlaybackPriority, $liveDetectionState)
-    $: audioLevel = $audioLevelStore
+    $: audioLevel = Math.round($audioLevelStore * 10) / 10
 
     onDestroy(() => {
         if (burstTimer) clearTimeout(burstTimer)

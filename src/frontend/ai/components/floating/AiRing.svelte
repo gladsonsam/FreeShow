@@ -54,7 +54,10 @@
         animation: none;
     }
 
+    /* it listens for hours, and a gradient that moves is drawn again at every frame */
     .card-border-wrapper.state-listening {
+        animation: none;
+        transition: border-radius 0.4s cubic-bezier(0.16, 1, 0.3, 1);
         /* box-shadow: 0 0 calc(8px + var(--audio-level) * 16px) rgba(255, 0, 127, calc(0.3 + var(--audio-level) * 0.4)); */
         box-shadow: 0 0 calc(20px + var(--audio-level) * 30px) rgba(255, 0, 127, calc(0.2 + var(--audio-level) * 0.4));
     }

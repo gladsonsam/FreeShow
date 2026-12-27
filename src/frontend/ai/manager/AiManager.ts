@@ -59,6 +59,8 @@ export class AiManager {
         }
     }
 
+    private static LATEST_WORDS = 16
+
     // Only looks for a spoken reference and for reading on in the same chapter, which is quick
     // enough to do at every word.
     static async findReference(text: string) {
@@ -69,7 +71,7 @@ export class AiManager {
         if (get(videoPlaybackPriority)) return
         if (bibles.some(({ bible }) => bible.isReferenceBegun(text))) sendMain(Main.AI_LISTEN_CLOSELY)
 
-        const match = this.referenceDetection(bibles, text)
+        const match = this.referenceDetection(bibles, text.split(" ").slice(-this.LATEST_WORDS).join(" "))
         if (match && !this.isKnown(match, bibles)) this.newMatch(match)
     }
 
@@ -78,9 +80,7 @@ export class AiManager {
         for (const { id, bible } of bibles) {
             const match = bible.findReference(text, passage)
             if (!match) continue
-            // the same words are heard again and again, until enough others follow
-            const isNew = this.wasSpoken(match.content)
-            if (isNew && !this.isOnScreen(match, bible)) return { ...match, scriptureTranslation: id }
+            if (this.isNewlySpoken(match) && !this.isOnScreen(match, bible)) return { ...match, scriptureTranslation: id }
             break
         }
         if (this.isSongOnScreen()) return null
@@ -98,7 +98,7 @@ export class AiManager {
     // "Verse 4" and a verse read out belong to the passage at hand: the one shown or spoken of last.
     private static PASSAGE_AGE_MS = 10 * 60 * 1000
     private static shownPassage = { content: "", at: -Infinity }
-    private static spokenPassage = { content: "", at: -Infinity, heardAt: -Infinity }
+    private static spokenPassage = { content: "", at: -Infinity }
     private static onScreen = ""
     private static shownBefore = ""
     private static watchPassage() {
@@ -110,11 +110,18 @@ export class AiManager {
             this.onScreen = content
         })
     }
-    private static wasSpoken(content: string): boolean {
+    // The same words are heard again and again, a little differently each time, until enough others follow.
+    private static SPOKEN_MS = 20000
+    private static spoken = new Map<string, number>()
+    private static isNewlySpoken({ content, confidence }: MatchResult): boolean {
         const now = Date.now()
-        const isStillSaid = content === this.spokenPassage.content && now - this.spokenPassage.heardAt < this.STILL_SAID_MS
-        this.spokenPassage = { content, at: isStillSaid ? this.spokenPassage.at : now, heardAt: now }
-        return !isStillSaid
+        for (const [reference, at] of this.spoken) if (now - at > this.SPOKEN_MS) this.spoken.delete(reference)
+        const chapter = (reference: string) => reference.split(":")[0]
+        const isChapter = confidence < 80 // "John 3" is what is left of "John 3 verse 16"
+        const wasSaid = this.spoken.has(content) || (isChapter && [...this.spoken.keys()].some((reference) => chapter(reference) === chapter(content)))
+        this.spoken.set(content, now)
+        if (!wasSaid) this.spokenPassage = { content, at: now }
+        return !wasSaid
     }
     private static getPassage(): string {
         const shown = this.shownPassage
