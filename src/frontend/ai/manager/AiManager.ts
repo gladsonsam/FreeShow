@@ -12,9 +12,13 @@ import { ai, aiSmartAction, aiSuggestions, categories, drawerTabsData, outputs, 
 import { logTrainingEvent } from "../../training/events"
 import { newToast } from "../../utils/common"
 import { getLLMManager } from "../llm/llmManager"
-import { BibleCacheManager } from "../scripture/BibleCacheManager"
+import { BibleCacheManager, type BibleSearch } from "../scripture/BibleCacheManager"
 import { detectBibleVersion } from "../scripture/BibleVersionDetector"
 import { isReferenceWithin } from "../scripture/references"
+import { sendMain } from "../../IPC/main"
+import { Main } from "../../../types/IPC/Main"
+
+type ActiveBible = { id: string; bible: BibleSearch }
 
 export class AiManager {
     static cancelDetection() {
@@ -55,16 +59,81 @@ export class AiManager {
         }
     }
 
-    // Only looks for a spoken book and chapter, which is quick enough to do at every word.
+    // Only looks for a spoken reference and for reading on in the same chapter, which is quick
+    // enough to do at every word.
     static async findReference(text: string) {
         if (get(videoPlaybackPriority)) return
         this.triggerBackgroundPreload()
 
-        for (const id of this.getActiveBibleIds()) {
-            const match = await this.bibleDetection(id, text, () => get(videoPlaybackPriority), true)
-            if (match) return this.newMatch(match)
-        }
+        const bibles = await this.getActiveBibles()
+        if (get(videoPlaybackPriority)) return
+        if (bibles.some(({ bible }) => bible.isReferenceBegun(text))) sendMain(Main.AI_LISTEN_CLOSELY)
+
+        const match = this.referenceDetection(bibles, text)
+        if (match && !this.isKnown(match, bibles)) this.newMatch(match)
     }
+
+    private static referenceDetection(bibles: ActiveBible[], text: string): MatchResult | null {
+        const passage = this.getPassage()
+        for (const { id, bible } of bibles) {
+            const match = bible.findReference(text, passage)
+            if (!match) continue
+            // the same words are heard again and again, until enough others follow
+            const isNew = this.wasSpoken(match.content)
+            if (isNew && !this.isOnScreen(match, bible)) return { ...match, scriptureTranslation: id }
+            break
+        }
+        if (this.isSongOnScreen()) return null
+
+        for (const { id, bible } of bibles) {
+            const isReadingOn = passage === this.onScreen && bible.isSameChapter(passage, this.shownBefore)
+            const match = bible.findVerseBeingRead(text, passage, isReadingOn)
+            if (match) return { ...match, scriptureTranslation: id }
+        }
+        return null
+    }
+
+    /////
+
+    // "Verse 4" and a verse read out belong to the passage at hand: the one shown or spoken of last.
+    private static PASSAGE_AGE_MS = 10 * 60 * 1000
+    private static shownPassage = { content: "", at: -Infinity }
+    private static spokenPassage = { content: "", at: -Infinity, heardAt: -Infinity }
+    private static onScreen = ""
+    private static shownBefore = ""
+    private static watchPassage() {
+        outputs.subscribe((data) => {
+            const content = String(getActiveLyricsOutput(data)?.slide?.customDynamicValues?.scripture_reference_full || "")
+            if (content === this.onScreen) return
+            this.shownPassage = { content: content || this.onScreen, at: Date.now() }
+            if (this.onScreen) this.shownBefore = this.onScreen
+            this.onScreen = content
+        })
+    }
+    private static wasSpoken(content: string): boolean {
+        const now = Date.now()
+        const isStillSaid = content === this.spokenPassage.content && now - this.spokenPassage.heardAt < this.STILL_SAID_MS
+        this.spokenPassage = { content, at: isStillSaid ? this.spokenPassage.at : now, heardAt: now }
+        return !isStillSaid
+    }
+    private static getPassage(): string {
+        const shown = this.shownPassage
+        const spoken = this.spokenPassage
+        const latest = spoken.at > shown.at ? spoken : shown
+        const isRecent = latest.content === this.onScreen || Date.now() - latest.at < this.PASSAGE_AGE_MS
+        return isRecent ? latest.content : this.onScreen
+    }
+    private static isOnScreen(match: MatchResult, bible: BibleSearch): boolean {
+        return !!this.onScreen && bible.isWithin(match.content, this.onScreen)
+    }
+    // The operator can be ahead of the reader, who is still at the end of the verse before.
+    private static AHEAD_MS = 6000
+    private static isKnown(match: MatchResult, bibles: ActiveBible[]): boolean {
+        const isAhead = match.scriptureMatchType === "content" && !!this.shownBefore && Date.now() - this.shownPassage.at < this.AHEAD_MS
+        return bibles.some(({ bible }) => this.isOnScreen(match, bible) || (isAhead && bible.isWithin(match.content, this.shownBefore)))
+    }
+
+    /////
 
     private static async stringDetection(textChunk: string, isCancelled?: () => boolean) {
         const scriptureMatch = await this.globalBibleDetection(textChunk, isCancelled)
@@ -88,6 +157,7 @@ export class AiManager {
         const localScriptureIds = this.getLocalScriptureIds()
         if (!localScriptureIds.length) return
         this.isPreloadStarted = true
+        this.watchPassage()
         const active = this.getActiveBibleIds()
         BibleCacheManager.preloadAllInBackground([...active, ...localScriptureIds.filter((id) => !active.includes(id))])
     }
@@ -109,38 +179,52 @@ export class AiManager {
             return null
         }
 
+        const bibles = await this.getActiveBibles()
+        if (isCancelled?.()) return null
+
+        // reference type matches stays on the active scripture
+        const reference = this.referenceDetection(bibles, textChunk)
+        if (reference) return this.isKnown(reference, bibles) ? null : reference
+
         // Lyrics quote the Bible all the time. While a song is up, only an explicit reference counts.
-        const referencesOnly = this.isSongOnScreen()
+        if (this.isSongOnScreen()) return null
 
         // Collections have no verse data of their own. Search their local members
         // while keeping the selected collection for bilingual presentation.
-        const matches = (await Promise.all(activeBibleIds.map((id) => this.bibleDetection(id, textChunk, isCancelled, referencesOnly)))).filter((match): match is MatchResult => !!match)
-        if (isCancelled?.()) return null
-        const match = matches.find((candidate) => candidate.scriptureMatchType !== "content") || matches.sort((a, b) => (b.confidence || 0) - (a.confidence || 0))[0]
-        if (!match) return null
+        const match = await this.findQuote(bibles, textChunk, isCancelled)
+        if (!match || match.confidence >= this.CLEAR_QUOTE) return match
 
-        // reference type matches stays on the active scripture
-        if (match.scriptureMatchType !== "content") return match
-
-        if (this.isSongOnScreen()) return null // one may have been put up during the search
-
-        let highestConfidence = match.confidence || 0
-
-        // Non-blocking concurrent scan
-        Promise.all(
-            this.getLocalScriptureIds().map(async (id) => {
-                // already checked
-                if (activeBibleIds.includes(id)) return
-
-                const otherMatch = await this.bibleDetection(id, textChunk, isCancelled)
-                if (otherMatch?.confidence && otherMatch.confidence > highestConfidence) {
-                    highestConfidence = otherMatch.confidence
-                    this.newMatch({ ...otherMatch, scriptureIsNewTranslation: true })
-                }
+        // Non-blocking scan: another translation may have the very words
+        const otherIds = this.getLocalScriptureIds().filter((id) => !activeBibleIds.includes(id))
+        void this.loadBibles(otherIds)
+            .then((others) => this.findQuote(others, textChunk, isCancelled))
+            .then((other) => {
+                if (other && other.content !== match.content && other.confidence > match.confidence) this.newMatch({ ...other, scriptureIsNewTranslation: true })
             })
-        )
 
         return match
+    }
+
+    private static CLEAR_QUOTE = 80
+    private static async findQuote(bibles: ActiveBible[], text: string, isCancelled?: () => boolean): Promise<MatchResult | null> {
+        const passage = this.getPassage()
+        const matches = await Promise.all(
+            bibles.map(async ({ id, bible }) => {
+                const match = await bible.findQuote(text, passage, isCancelled)
+                // what is read from the passage at hand was noticed already
+                return match && !this.isOnScreen(match, bible) && !bible.isSameChapter(match.content, passage) ? { ...match, scriptureTranslation: id } : null
+            })
+        )
+        if (isCancelled?.() || this.isSongOnScreen()) return null // one may have been put up during the search
+        return matches.filter((match): match is Exclude<typeof match, null> => !!match).sort((a, b) => b.confidence - a.confidence)[0] || null
+    }
+
+    private static getActiveBibles() {
+        return this.loadBibles(this.getActiveBibleIds())
+    }
+    private static async loadBibles(ids: string[]): Promise<ActiveBible[]> {
+        const bibles = await Promise.all(ids.map(async (id) => ({ id, bible: await BibleCacheManager.getCache(id) })))
+        return bibles.filter((data): data is ActiveBible => !!data.bible)
     }
 
     private static getActiveBibleIds(): string[] {
@@ -157,22 +241,10 @@ export class AiManager {
         return category === "song" || get(categories)[category]?.icon === "song"
     }
 
-    private static async bibleDetection(id: string, textChunk: string, isCancelled?: () => boolean, referencesOnly = false) {
-        const bibleCache = await BibleCacheManager.getCache(id)
-        if (!bibleCache || isCancelled?.()) return null
-
-        const match = await bibleCache.search(textChunk, AiManager.liveContent, isCancelled, referencesOnly)
-        if (!match) return null
-
-        match.scriptureTranslation = id
-        return match
-    }
-
     /////
 
     static newMatch(match: MatchResult) {
         if (match.type === "empty" || !match.content) return
-        if (match.type === "scripture" && AiManager.liveContent === match.content) return
 
         if (match.type !== "scripture" && match.type !== "scripture_version") return // WIP only scripture is implemented
         if (this.isStillSaid(match)) return
@@ -233,7 +305,7 @@ export class AiManager {
         const last = this.lastSaid.get(key)
         const isStillSaid = !!last && now - last.at < this.STILL_SAID_MS
         this.lastSaid.set(key, { at: now, confidence: Math.max(match.confidence, isStillSaid ? last.confidence : 0) })
-        return isStillSaid && match.confidence <= last.confidence
+        return isStillSaid && (match.confidence <= last.confidence || match.scriptureMatchType === "content")
     }
 
     private static alreadySuggested(match: MatchResult): boolean {
@@ -277,19 +349,16 @@ export class AiManager {
         return 100
     }
 
-    static liveContent: string = ""
     private static triggerMatchAction(match: MatchResult) {
         if (match.type === "scripture_version") {
             if (match.scriptureTranslation) setActiveScripture(match.scriptureTranslation)
         } else if (match.type === "scripture") {
             startScripture({ reference: match.content })
-            this.outputUpdate(match.content)
+            this.outputUpdate()
         }
     }
 
-    private static outputUpdate(content: string) {
-        this.liveContent = content
-
+    private static outputUpdate() {
         setTimeout(() => {
             // reset output updates when not "manually" played
             this.lastOutputUpdate = 0
@@ -329,9 +398,9 @@ export class AiManager {
             // remove duplicate suggestions
             active = active.filter((a) => a.id !== content.id && a.content !== content.content)
 
-            // "John 3" and a moment later "verse 16" is one reference
-            const chapter = content.content.split(":")[0]
-            active = active.filter((a) => now - a.timestamp > 2000 || a.content.split(":")[0] !== chapter)
+            // "John 3" and a moment later "verse 16" is one reference, "Psalm 120" and then "121" too
+            const book = (reference: string) => reference.replace(/\s*\d+:.*$/, "")
+            active = active.filter((a) => now - a.timestamp > 2000 || book(a.content) !== book(content.content))
 
             return [content, ...active].slice(0, this.SUGGESTION_LIMIT)
         })

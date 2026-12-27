@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { BibleCacheData } from "./BibleCacheManager"
-import { BibleSearchDetector } from "./BibleSearchDetector"
+import { buildBibleCache } from "./buildBibleCache"
+import { BibleSearchDetector, ReferenceDetector } from "./BibleSearchDetector"
 
 function tokenize(text: string): string[] {
     return text
@@ -197,5 +198,24 @@ describe("BibleSearchDetector content matching", () => {
         const result = await detector.findContentMatch("The Lord is my shepherd")
         expect(result?.content).toBe("Psalms 23:1")
         expect(result?.confidence).toBeGreaterThanOrEqual(80)
+    })
+})
+
+describe("spoken references", () => {
+    const verses = Array.from({ length: 30 }, (_, i) => ({ number: i + 1, text: "Now it came about" }))
+    const books: any = ["Psalm", "Romans", "Revelation"].map((name) => ({ name, chapters: Array.from({ length: 12 }, (_, i) => ({ number: i + 1, verses })) }))
+    const find = async (text: string, passage = "") => new ReferenceDetector(await buildBibleCache({ books })).findReference(text, passage)?.content
+
+    it("does not take other words for numbers", async () => {
+        expect(await find("I end up in these um psalms, but")).toBeUndefined()
+        expect(await find("the Psalms to us are for every one", "Romans 2:1")).toBeUndefined()
+        expect(await find("three of them came for the two", "Romans 2:1")).toBeUndefined()
+    })
+    it("uses the verse that was said last", async () => {
+        expect(await find("Romans 12 verse 2, and then verse 9")).toBe("Romans 12:9")
+        expect(await find("verse 9", "Romans 12:2-4")).toBe("Romans 12:9")
+        expect(await find("chapter 5, verse 3", "Romans 12:2")).toBe("Romans 5:3")
+        expect(await find("chapter 50, verse 3", "Romans 12:2")).toBeUndefined()
+        expect(await find("Romans 12 was two.")).toBe("Romans 12:2")
     })
 })

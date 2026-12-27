@@ -129,6 +129,11 @@ export class NemotronTranscriber {
         if (this.child) this.post(this.child, { type: "follow", follow: following })
     }
 
+    // a Bible reference is being said
+    listenClosely() {
+        if (this.child) this.post(this.child, { type: "closely" })
+    }
+
     // whether listening less often will do
     easeOff(easy: boolean) {
         this.easy = easy

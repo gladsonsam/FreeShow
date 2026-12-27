@@ -1,5 +1,6 @@
 // Hears speech as it is said, for Bible references. It listens to the last few seconds again and
-// again: at every short pause, since that is where a reference ends, and otherwise once a second.
+// again: at every short pause, since that is where a reference ends, without a break while one is
+// being said, and otherwise twice a second.
 import { plainWord, type DriverCallbacks, type HeardWindow, type HeardWord, type TranscriptionDriver } from "../sttHelper"
 import { int16ToFloat32 } from "./NemotronDriver"
 import { tokenWords } from "./ParakeetDriver"
@@ -9,7 +10,9 @@ const RATE = 16000
 const SECONDS = 5
 const WINDOW = SECONDS * RATE
 const SHORTEST = RATE / 2
-const HOP = RATE
+const HOP = RATE / 2
+const HOP_CLOSELY = RATE / 10
+const CLOSELY = 3 * RATE // the time it takes to say the rest of a reference
 const HOP_WHILE_FOLLOWING = 3 * RATE // leaves the graphics to the lyrics follower
 const PAUSE = RATE / 4
 const QUIET = 0.15 // of the loudest sound lately
@@ -32,6 +35,7 @@ export class QuickDriver implements TranscriptionDriver {
     private arrivedAt = 0
     private words: HeardWord[] = []
     private following = false
+    private closelyUntil = 0
     private running: Promise<void> | null = null
     private stopped = false
     constructor(private options: DriverCallbacks & { onWindow?: (window: HeardWindow) => void; modelDir: string; runtimeDir?: string; recognizer?: Pick<ParakeetGraphics, "recognize"> }) {}
@@ -48,6 +52,11 @@ export class QuickDriver implements TranscriptionDriver {
     // whether the lyrics follower is at work
     follow(following: boolean) {
         this.following = following
+    }
+    // while a reference is being said
+    listenClosely() {
+        this.closelyUntil = this.totalSamples + CLOSELY
+        this.next()
     }
     skipAudio(samples: number) {
         if (samples <= 0) return
@@ -90,7 +99,8 @@ export class QuickDriver implements TranscriptionDriver {
     private next() {
         if (this.running || this.stopped || !this.recognizer || !this.unheard || this.filled < SHORTEST) return
         const paused = this.quiet >= PAUSE
-        if (!paused && this.sinceDecode < (this.following ? HOP_WHILE_FOLLOWING : HOP)) return
+        const hop = this.totalSamples < this.closelyUntil ? HOP_CLOSELY : this.following ? HOP_WHILE_FOLLOWING : HOP
+        if (!paused && this.sinceDecode < hop) return
         this.running = this.decode()
             .catch((error) => this.options.onError(String(error?.message || error)))
             .finally(() => {

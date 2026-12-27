@@ -30,23 +30,31 @@ describe("hearing speech as it is said", () => {
     it("answers at a short pause instead of waiting, and rests while nobody speaks", async () => {
         const { driver, push, onWindow, heard } = setup()
         await driver.start()
-        await push(7, 316)
+        await push(4, 316)
         expect(onWindow).not.toHaveBeenCalled()
         await push(3, 0)
         expect(onWindow).toHaveBeenCalledOnce()
-        expect(onWindow.mock.lastCall![0].endMs).toBe(1000)
+        expect(onWindow.mock.lastCall![0].endMs).toBe(500)
         expect(heard()).toEqual(["w316"])
         await push(50, 0)
         expect(onWindow).toHaveBeenCalledOnce()
     })
-    it("answers every second through unbroken speech, less often while a song is followed", async () => {
+    it("answers twice a second through unbroken speech, less often while a song is followed", async () => {
         const { driver, push, recognize } = setup()
         await driver.start()
         await push(60, 100)
-        expect(recognize).toHaveBeenCalledTimes(6)
+        expect(recognize).toHaveBeenCalledTimes(12)
         driver.follow(true)
         await push(60, 100)
-        expect(recognize).toHaveBeenCalledTimes(8)
+        expect(recognize).toHaveBeenCalledTimes(14)
+        // a reference is being said
+        driver.listenClosely()
+        await push(10, 100)
+        expect(recognize.mock.calls.length).toBeGreaterThan(20)
+        await push(20, 100)
+        recognize.mockClear()
+        await push(29, 100)
+        expect(recognize.mock.calls.length).toBeLessThan(3)
     })
     it("does not double a word that two listens time a little differently", async () => {
         const { driver, push, recognize, heard } = setup()
@@ -59,13 +67,15 @@ describe("hearing speech as it is said", () => {
         ]
         recognize.mockImplementation(async () => at(first))
         await push(50, 5)
+        recognize.mockImplementation(async () => at(first.slice(1).map(([text, time]) => [text, time - 0.5])))
+        await push(5, 5)
         const second: [string, number][] = [
             ["one", 0.42],
             ["one", 0.8],
             ["nine", 1.2]
         ]
         recognize.mockImplementation(async () => at(second))
-        await push(10, 5) // the window now begins at one second
+        await push(5, 5) // the window now begins at one second
         expect(heard()).toEqual(["Psalms", "one", "one", "nine"])
     })
     it("keeps words that have left the short window, once each", async () => {

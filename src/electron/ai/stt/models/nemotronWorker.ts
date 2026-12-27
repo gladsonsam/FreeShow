@@ -41,6 +41,8 @@ if (parentPort) {
                 post({ type: "ready" })
             } else if (data.type === "follow") {
                 if (driver instanceof LyricsDriver || driver instanceof QuickDriver) driver.follow(data.follow)
+            } else if (data.type === "closely") {
+                if (driver instanceof QuickDriver) driver.listenClosely()
             } else if (data.type === "ease") {
                 if (driver instanceof ParakeetDriver) driver.easeOff(data.easy)
             } else if (data.type === "audio") {

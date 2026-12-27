@@ -311,6 +311,7 @@ export const mainResponses: MainResponses = {
     [Main.AI_LISTEN_START]: (data) => SpeechToText.listen(data.engine, data.engineOptions),
     [Main.AI_LISTEN_STOP]: (data) => SpeechToText.stop(!!data?.discard),
     [Main.AI_FOLLOW_LYRICS]: (data) => SpeechToText.followLyrics(!!data.follow),
+    [Main.AI_LISTEN_CLOSELY]: () => SpeechToText.listenClosely(),
     [Main.AI_AUDIO_DATA]: (data) => SpeechToText.pushAudio(data.buffer),
     [Main.AI_GET_STATUS]: (data) => aiGetModelStatus(data),
     [Main.AI_SETUP]: (data) => aiHandleLocalSetup(data),

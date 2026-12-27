@@ -2,7 +2,7 @@ import type { Bible } from "json-bible/lib/Bible"
 import type { BibleCacheData } from "./BibleCacheManager"
 import { CHAPTER_PATTERN, ORDINAL_PREFIX_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
 
-function tokenizeText(text: string): string[] {
+export function tokenizeText(text: string): string[] {
     if (!text || typeof text !== "string") return []
     return text
         .toLowerCase()

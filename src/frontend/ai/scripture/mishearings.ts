@@ -69,14 +69,17 @@ export const COMMON_MISHEARINGS: Record<string, string> = {
     sec: "second",
     turd: "third",
     ford: "fourth",
-    for: "four",
 
     // Other Mishearings
     cha: "chapter"
 }
 
+// "Romans 12 was 2", once the numbers are digits
+const VERSE_MISHEARD = /(\d+)[\s,]+(?:was|worse|versus|whereas)\s+(?=\d)/giu
+export const normalizeMisheardVerse = (text: string) => text.replace(VERSE_MISHEARD, "$1 verse ")
+
 export function normalizeMishearings(text: string): string {
-    let normalized = text.toLowerCase()
+    let normalized = text.toLowerCase().replace(/(?<!\p{L})acts? of (?:the )?apostles?(?!\p{L})/gu, "acts")
 
     const mishearingKeys = Object.keys(COMMON_MISHEARINGS).sort((a, b) => b.length - a.length)
     const mishearingRegex = new RegExp(`(?<!\\p{L})(${mishearingKeys.join("|")})(?!\\p{L})`, "giu")
