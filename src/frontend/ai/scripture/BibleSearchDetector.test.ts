@@ -203,7 +203,7 @@ describe("BibleSearchDetector content matching", () => {
 
 describe("spoken references", () => {
     const verses = Array.from({ length: 30 }, (_, i) => ({ number: i + 1, text: "Now it came about" }))
-    const books: any = ["Psalm", "Romans", "Revelation"].map((name) => ({ name, chapters: Array.from({ length: 12 }, (_, i) => ({ number: i + 1, verses })) }))
+    const books: any = ["Psalm", "Isaiah", "Luke", "Romans", "Revelation"].map((name) => ({ name, chapters: Array.from({ length: name === "Psalm" ? 107 : 12 }, (_, i) => ({ number: i + 1, verses })) }))
     const find = async (text: string, passage = "") => new ReferenceDetector(await buildBibleCache({ books })).findReference(text, passage)?.content
 
     it("does not take other words for numbers", async () => {
@@ -217,5 +217,23 @@ describe("spoken references", () => {
         expect(await find("chapter 5, verse 3", "Romans 12:2")).toBe("Romans 5:3")
         expect(await find("chapter 50, verse 3", "Romans 12:2")).toBeUndefined()
         expect(await find("Romans 12 was two.")).toBe("Romans 12:2")
+    })
+    it("knows a verse by its number alone when it is read or quoted", async () => {
+        expect(await find("so chapter one and twenty eight is saying", "Romans 1:1")).toBe("Romans 1:28")
+        expect(await find("you can read from 25 to 30 then", "Romans 1:20")).toBe("Romans 1:25-30")
+        expect(await find("and 23 and 24", "Romans 4:1")).toBe("Romans 4:23-24")
+        expect(await find("read Romans 1, chapter 1, 2 to 6")).toBe("Romans 1:2-6")
+        expect(await find("Psalm 12 says", "Romans 1:1")).toBe("Psalm 12:1")
+        expect(await find("one says this and two says that", "Romans 1:1")).toBeUndefined()
+    })
+    it("knows other names and loosely said references", async () => {
+        expect(await find("Lucas chapter 9 verse 16")).toBe("Luke 9:16")
+        expect(await find("Asia, chapter 5, verse 5", "Romans 1:1")).toBe("Isaiah 5:5")
+        expect(await find("in Asia 5 of them")).toBeUndefined()
+        expect(await find("Romans of uh six verse 14")).toBe("Romans 6:14")
+        expect(await find("Psalms one zero seven twenty and so on")).toBe("Psalm 107:20")
+        expect(await find("go to the next one. Romans 1:13")).toBe("Romans 1:13")
+        expect(await find("Psalm 103")).toBe("Psalm 103:1")
+        expect(await find("the same chapter 9 verse 16", "Romans 9:1")).toBe("Romans 9:16")
     })
 })

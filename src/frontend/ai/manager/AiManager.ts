@@ -14,6 +14,7 @@ import { newToast } from "../../utils/common"
 import { getLLMManager } from "../llm/llmManager"
 import { BibleCacheManager, type BibleSearch } from "../scripture/BibleCacheManager"
 import { detectBibleVersion } from "../scripture/BibleVersionDetector"
+import type { Reading } from "../scripture/BibleSearchDetector"
 import { isReferenceWithin } from "../scripture/references"
 import { sendMain } from "../../IPC/main"
 import { Main } from "../../../types/IPC/Main"
@@ -85,12 +86,46 @@ export class AiManager {
         }
         if (this.isSongOnScreen()) return null
 
+        return this.findVerseBeingRead(bibles, text)
+    }
+
+    private static NEXT_VERSE_WORDS = 8 // the operator needs a moment
+    private static READING_MS = 8000
+    private static readAt = -Infinity
+    private static findVerseBeingRead(bibles: ActiveBible[], text: string): MatchResult | null {
+        const passage = this.getPassage()
+        // often read from another Bible than the one on screen
+        const readings = this.readyBibles.map((bible) => bible.findReading(text, passage)).filter((reading): reading is Reading => !!reading)
+        if (!readings.length) return null
+        const { verse, left } = readings.reduce((a, b) => (b.weight > a.weight ? b : a))
+        this.readAt = Date.now()
+
         for (const { id, bible } of bibles) {
-            const isReadingOn = passage === this.onScreen && bible.isSameChapter(passage, this.shownBefore)
-            const match = bible.findVerseBeingRead(text, passage, isReadingOn)
+            const isEnding = bible.isSameChapter(passage, this.onScreen) && bible.isLastVerse(verse, this.onScreen) && !this.isAllAskedFor(bible) && left <= (this.isReadingOn(bible) ? this.NEXT_VERSE_WORDS : 1)
+            const match = (isEnding && bible.getVerse(passage, verse + 1)) || bible.getVerse(passage, verse)
             if (match) return { ...match, scriptureTranslation: id }
         }
         return null
+    }
+    // Verse after verse is shown, or several were asked for.
+    private static isReadingOn(bible: BibleSearch): boolean {
+        return bible.isSameChapter(this.onScreen, this.shownBefore) || !!this.getNextAskedFor(bible)
+    }
+    // After "read from 25 to 30", showing 25 is followed by 26.
+    private static getNextAskedFor(bible: BibleSearch): MatchResult | null {
+        const next = bible.getNextVerse(this.onScreen)
+        return next && bible.isWithin(next.content, this.spokenPassage.content) ? next : null
+    }
+    // After "read from 25 to 30", 30 is the end.
+    private static isAllAskedFor(bible: BibleSearch): boolean {
+        const asked = this.spokenPassage.content
+        return asked.includes("-") && bible.isWithin(this.onScreen, asked) && !this.getNextAskedFor(bible)
+    }
+    private static async suggestNextAskedFor() {
+        for (const { id, bible } of await this.getActiveBibles()) {
+            const next = this.getNextAskedFor(bible)
+            if (next) return this.newMatch({ ...next, scriptureTranslation: id })
+        }
     }
 
     /////
@@ -108,16 +143,18 @@ export class AiManager {
             this.shownPassage = { content: content || this.onScreen, at: Date.now() }
             if (this.onScreen) this.shownBefore = this.onScreen
             this.onScreen = content
+            if (content) void this.suggestNextAskedFor()
         })
     }
     // The same words are heard again and again, a little differently each time, until enough others follow.
     private static SPOKEN_MS = 20000
+    private static VERSE_CONFIDENCE = 80 // only a chapter was said if less
     private static spoken = new Map<string, number>()
     private static isNewlySpoken({ content, confidence }: MatchResult): boolean {
         const now = Date.now()
         for (const [reference, at] of this.spoken) if (now - at > this.SPOKEN_MS) this.spoken.delete(reference)
         const chapter = (reference: string) => reference.split(":")[0]
-        const isChapter = confidence < 80 // "John 3" is what is left of "John 3 verse 16"
+        const isChapter = confidence < this.VERSE_CONFIDENCE // "John 3" is what is left of "John 3 verse 16"
         const wasSaid = this.spoken.has(content) || (isChapter && [...this.spoken.keys()].some((reference) => chapter(reference) === chapter(content)))
         this.spoken.set(content, now)
         if (!wasSaid) this.spokenPassage = { content, at: now }
@@ -152,6 +189,7 @@ export class AiManager {
         return null
     }
 
+    private static readyBibles: BibleSearch[] = []
     private static isPreloadStarted: boolean = false
     /** Has the Bibles ready before the first reference is said. */
     static prepare() {
@@ -166,7 +204,7 @@ export class AiManager {
         this.isPreloadStarted = true
         this.watchPassage()
         const active = this.getActiveBibleIds()
-        BibleCacheManager.preloadAllInBackground([...active, ...localScriptureIds.filter((id) => !active.includes(id))])
+        BibleCacheManager.preloadAllInBackground([...active, ...localScriptureIds.filter((id) => !active.includes(id))], (bible) => this.readyBibles.push(bible))
     }
 
     private static getLocalScriptureIds() {
@@ -192,6 +230,9 @@ export class AiManager {
         // reference type matches stays on the active scripture
         const reference = this.referenceDetection(bibles, textChunk)
         if (reference) return this.isKnown(reference, bibles) ? null : reference
+
+        // Verses quote each other: what is read from the passage at hand is not looked for elsewhere.
+        if (Date.now() - this.readAt < this.READING_MS) return null
 
         // Lyrics quote the Bible all the time. While a song is up, only an explicit reference counts.
         if (this.isSongOnScreen()) return null
@@ -307,7 +348,7 @@ export class AiManager {
         // Repeating "John 3 verse 16" begins with "John 3", which must not take its place.
         const chapter = key.split(":")[0]
         const isRepeat = [...this.lastSaid].some(([other, { at, confidence }]) => other !== key && other.split(":")[0] === chapter && now - at < this.STILL_SAID_MS && confidence > match.confidence)
-        if (isRepeat && match.scriptureMatchType !== "content") return true
+        if (isRepeat && match.confidence < this.VERSE_CONFIDENCE) return true
 
         const last = this.lastSaid.get(key)
         const isStillSaid = !!last && now - last.at < this.STILL_SAID_MS

@@ -9,6 +9,11 @@ export const JOINER_KEYWORDS = ["and", "et", "y", "und", "e", "en", "og"]
 
 export const RANGE_KEYWORDS = ["through", "to", "jusqu'à", "hasta", "bis", "tot", "til", "à"]
 
+// "28 says", "read from 25 to 30": the number of a verse, without the word
+export const SAYING_KEYWORDS = ["saying", "says", "dit", "dice", "diz", "sagt", "zegt", "sier"]
+export const READING_KEYWORDS = ["read", "reading", "lire", "lisons", "leer", "leamos", "lesen", "ler", "leiamos", "leggere", "leggiamo", "lezen", "lese"]
+export const FROM_KEYWORDS = ["from", "de", "desde", "von", "ab", "da", "dal", "van", "fra"]
+
 // Spoken ordinal prefixes for numbered books (e.g., "Premier Jean", "Første Johannes", "First Corinthians")
 export const BOOK_ORDINAL_PREFIX_MAP: Record<string, number> = {
     // 1st
@@ -91,6 +96,10 @@ export const PSALM_PATTERN = "psalm|psaume|salmo|salme"
 export const CHAPTER_PATTERN = CHAPTER_KEYWORDS.join("|")
 export const VERSE_PATTERN = VERSE_KEYWORDS.join("|")
 export const JOINER_PATTERN = JOINER_KEYWORDS.join("|")
+export const SAYING_PATTERN = SAYING_KEYWORDS.join("|")
+export const READING_PATTERN = READING_KEYWORDS.join("|")
+export const FROM_PATTERN = FROM_KEYWORDS.join("|")
+export const FILLER_PATTERN = "uh|um"
 export const RANGE_PATTERN = RANGE_KEYWORDS.join("|")
 export const ORDINAL_PREFIX_PATTERN = ORDINAL_BOOK_PREFIXES.join("|")
 export const OF_PATTERN = PREPOSITIONS_OF.join("|")

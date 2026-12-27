@@ -24,7 +24,7 @@ export interface BibleCacheData {
 export type BibleReferenceData = Pick<BibleCacheData, "referenceIndex" | "bookNames" | "refRegex" | "vocabToIdMap" | "wordIdf" | "verseTokensOffsets" | "verseTokens">
 
 /** Searches one Bible. A quote takes a while to find, so that is done away from the thread that draws the window. */
-export type BibleSearch = Pick<BibleSearchDetector, "findReference" | "isReferenceBegun" | "isWithin" | "isSameChapter" | "findVerseBeingRead" | "findQuote">
+export type BibleSearch = Pick<BibleSearchDetector, "findReference" | "isReferenceBegun" | "isWithin" | "isSameChapter" | "findReading" | "getVerse" | "getNextVerse" | "isLastVerse" | "findQuote">
 
 export class BibleCacheManager {
     private static cachePromises: Map<string, Promise<BibleSearch | null>> = new Map()
@@ -88,22 +88,19 @@ export class BibleCacheManager {
     /**
      * Preloads all local Bibles sequentially in the background without blocking frames.
      */
-    public static preloadAllInBackground(bibleIds: string[]) {
+    public static preloadAllInBackground(bibleIds: string[], onReady: (bible: BibleSearch) => void) {
         let index = 0
         const loadNext = () => {
             if (index >= bibleIds.length) return
             const id = bibleIds[index++]
-            if (!this.cachePromises.has(id)) {
-                this.getCache(id).then(() => {
-                    if ("requestIdleCallback" in window) {
-                        window.requestIdleCallback(loadNext)
-                    } else {
-                        setTimeout(loadNext, 50)
-                    }
-                })
-            } else {
-                loadNext()
-            }
+            this.getCache(id).then((bible) => {
+                if (bible) onReady(bible)
+                if ("requestIdleCallback" in window) {
+                    window.requestIdleCallback(loadNext)
+                } else {
+                    setTimeout(loadNext, 50)
+                }
+            })
         }
 
         if ("requestIdleCallback" in window) {

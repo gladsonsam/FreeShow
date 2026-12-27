@@ -1,3 +1,5 @@
+import { CHAPTER_PATTERN } from "./referenceDictionary"
+
 export const COMMON_MISHEARINGS: Record<string, string> = {
     // Phonetic & ASR Mishearings
     palm: "psalm",
@@ -71,15 +73,59 @@ export const COMMON_MISHEARINGS: Record<string, string> = {
     ford: "fourth",
 
     // Other Mishearings
-    cha: "chapter"
+    cha: "chapter",
+
+    // Names in other languages, said among English
+    ulpathi: "genesis",
+    ulpatti: "genesis",
+    purappadu: "exodus",
+    sankeerthanam: "psalms",
+    sankeerthanangal: "psalms",
+    sankirthanam: "psalms",
+    sadrishyavakyangal: "proverbs",
+    isaya: "isaiah",
+    isiah: "isaiah",
+    esaiah: "isaiah",
+    eshia: "isaiah",
+    eshaya: "isaiah",
+    yeshayya: "isaiah",
+    yesaya: "isaiah",
+    jeremia: "jeremiah",
+    yeremia: "jeremiah",
+    mathai: "matthew",
+    matthai: "matthew",
+    marcos: "mark",
+    markose: "mark",
+    lucas: "luke",
+    lukas: "luke",
+    lukose: "luke",
+    yohannan: "john",
+    romar: "romans",
+    corinthiar: "corinthians",
+    korinthiar: "corinthians",
+    galathiar: "galatians",
+    ephesiar: "ephesians",
+    philippiar: "philippians",
+    kolosiar: "colossians",
+    thessalonikiar: "thessalonians",
+    ebrayar: "hebrews",
+    hebrayar: "hebrews",
+    velippadu: "revelation"
 }
+
+// "Asia, chapter 5": words that are only a book when a chapter follows
+const BEFORE_CHAPTER: Record<string, string> = { asia: "isaiah", aisha: "isaiah" }
+const BEFORE_CHAPTER_REGEX = new RegExp(`(?<!\\p{L})(${Object.keys(BEFORE_CHAPTER).join("|")})(?=[\\s,.]+(?:${CHAPTER_PATTERN})(?!\\p{L}))`, "gu")
 
 // "Romans 12 was 2", once the numbers are digits
 const VERSE_MISHEARD = /(\d+)[\s,]+(?:was|worse|versus|whereas)\s+(?=\d)/giu
 export const normalizeMisheardVerse = (text: string) => text.replace(VERSE_MISHEARD, "$1 verse ")
 
 export function normalizeMishearings(text: string): string {
-    let normalized = text.toLowerCase().replace(/(?<!\p{L})acts? of (?:the )?apostles?(?!\p{L})/gu, "acts")
+    let normalized = text
+        .toLowerCase()
+        .replace(/(?<!\p{L})acts? of (?:the )?apostles?(?!\p{L})/gu, "acts")
+        .replace(BEFORE_CHAPTER_REGEX, (word) => BEFORE_CHAPTER[word])
 
     const mishearingKeys = Object.keys(COMMON_MISHEARINGS).sort((a, b) => b.length - a.length)
     const mishearingRegex = new RegExp(`(?<!\\p{L})(${mishearingKeys.join("|")})(?!\\p{L})`, "giu")
