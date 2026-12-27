@@ -1,8 +1,39 @@
 import type { BibleReferenceData } from "./BibleCacheManager"
-import { CHAPTER_PATTERN, JOINER_PATTERN, normalizeBookName, OF_PATTERN, ORDINAL_PREFIX_PATTERN, PSALM_NORMALIZATION_MAP, PSALM_PATTERN, RANGE_PATTERN, THE_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
+import { CHAPTER_PATTERN, FILLER_PATTERN, FROM_PATTERN, JOINER_PATTERN, normalizeBookName, OF_PATTERN, ORDINAL_PREFIX_PATTERN, PSALM_NORMALIZATION_MAP, PSALM_PATTERN, RANGE_PATTERN, READING_PATTERN, SAYING_PATTERN, THE_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
 
-export function normalizeReferences(text: string, cacheData: Pick<BibleReferenceData, "referenceIndex">): string {
+const lastWordsOf = new WeakMap<string[], Set<string>>()
+function lastWords(bookNames: string[]): Set<string> {
+    let words = lastWordsOf.get(bookNames)
+    if (!words) lastWordsOf.set(bookNames, (words = new Set([...bookNames.map((name) => name.toLowerCase().split(/\s+/).pop()!), ...Object.entries(PSALM_NORMALIZATION_MAP).flatMap((names) => names.map((name) => name.toLowerCase()))])))
+    return words
+}
+
+const BEFORE_NUMBER = "(?<![\\p{L}\\d:-])(?:([\\p{L}]+)([\\s,]+))?"
+const CHAPTER_TWICE = new RegExp(`(\\d+)[\\s,]+(?:${CHAPTER_PATTERN})\\s+\\1\\b`, "giu")
+const VERSE_AND_NEXT = new RegExp(`(?<!\\p{L})((?:${VERSE_PATTERN})\\s+)(\\d+)\\s+(?:${JOINER_PATTERN})\\s+(\\d+)\\b`, "giu")
+const NUMBER_AND_NEXT = new RegExp(`${BEFORE_NUMBER}(\\d{2,3})\\s+(?:${JOINER_PATTERN})\\s+(\\d{2,3})\\b`, "giu")
+const NUMBER_SAYS = new RegExp(`${BEFORE_NUMBER}(\\d{2,3})(\\s+(?:\\p{L}{1,3}\\s+)?(?:${SAYING_PATTERN}))(?!\\p{L})`, "giu") // two digits, for "one says" is something else
+const READ_FROM = new RegExp(`(?<!\\p{L})((?:${READING_PATTERN})\\s+(?:${FROM_PATTERN})\\s+)(\\d{1,3}(?:-\\d{1,3})?)\\b`, "giu")
+const NOT_BARE = new RegExp(`^(?:${CHAPTER_PATTERN}|${VERSE_PATTERN})$`, "iu")
+
+/** Adds the word "verse" where only its number is said, as in "and 28 is saying". Expects digits. */
+export function normalizeVerseCues(text: string, bookNames: string[]): string {
+    const books = lastWords(bookNames)
+    // "Psalm 95 says" and "chapter 12 says" are chapters
+    const isBare = (word = "") => !books.has(word.toLowerCase()) && !NOT_BARE.test(word)
+    const isNext = (first: string, last: string) => Number(last) === Number(first) + 1
+
+    return text
+        .replace(CHAPTER_TWICE, "$1") // "Galatians 1, chapter 1"
+        .replace(VERSE_AND_NEXT, (match, verse, first, last) => (isNext(first, last) ? `${verse}${first}-${last}` : match))
+        .replace(NUMBER_AND_NEXT, (match, word = "", space = "", first, last) => (isBare(word) && isNext(first, last) ? `${word}${space}verse ${first}-${last}` : match))
+        .replace(NUMBER_SAYS, (match, word = "", space = "", verse, says) => (isBare(word) ? `${word}${space}verse ${verse}${says}` : match))
+        .replace(READ_FROM, "$1verse $2")
+}
+
+export function normalizeReferences(text: string, cacheData: Pick<BibleReferenceData, "referenceIndex" | "bookNames">): string {
     let normalized = text
+    const books = lastWords(cacheData.bookNames)
 
     // 1. Remove punctuation that breaks numbered books and normalize ordinal book prefixes (e.g., "1, john 4" or "first, john" -> "1 john")
     normalized = normalized.replace(new RegExp(`\\b([1-3]|${ORDINAL_PREFIX_PATTERN})\\s*[,.\\-_]\\s*([\\p{L}]+)`, "giu"), "$1 $2")
@@ -15,6 +46,10 @@ export function normalizeReferences(text: string, cacheData: Pick<BibleReference
 
     // Digits said one by one: "psalm 1 1 9" -> "psalm 119". No other book has a hundred chapters.
     normalized = normalized.replace(new RegExp(`\\b(${PSALM_PATTERN})\\s+1\\s+([0-5])\\s+(\\d)\\b(?!:)`, "giu"), "$1 1$2$3")
+
+    // "Acts of, uh, 16" -> "Acts 16" and "Isaiah. Chapter 50" -> "Isaiah chapter 50"
+    const fillers = `(?:(?:${OF_PATTERN}|${FILLER_PATTERN})[\\s,.]+)`
+    normalized = normalized.replace(new RegExp(`\\b([\\p{L}]+)[\\s,.]+(?:${fillers}+(?=\\d)|${fillers}*(?=(?:${CHAPTER_PATTERN})\\b))`, "giu"), (match, book) => (books.has(book.toLowerCase()) ? `${book} ` : match))
 
     // 3. Inverted structure: "verse 16 of John chapter 3" or "16th verse of John chapter 3" -> "John 3:16"
     const invertedRegex = new RegExp(`\\b(?:(?:${THE_PATTERN})\\s+)?(?:${VERSE_PATTERN})?\\s*(\\d+)\\s+(?:(?:${VERSE_PATTERN})\\s+)?(?:${OF_PATTERN})\\s+([1-3]?\\s*[\\p{L}]+?)(?:\\s+(?:${CHAPTER_PATTERN}))?\\s+(\\d+)\\b`, "giu")
@@ -51,6 +86,7 @@ export function normalizeReferences(text: string, cacheData: Pick<BibleReference
     const standardRefRegex = new RegExp(`\\b((?:[1-3]\\s+)?[\\p{L}]+?)(?:\\s+(?:${CHAPTER_PATTERN}))?\\s+(\\d+)\\s+((?:${JOINER_PATTERN})|(?:${VERSE_PATTERN}))\\s+(\\d+)(?:\\s*(?:[-–—]|${RANGE_PATTERN})\\s*(\\d+))?\\b`, "giu")
     normalized = normalized.replace(standardRefRegex, (match, book, chap, joiner, vStart, vEnd) => {
         const cleanBook = book.trim().replace(new RegExp(`\\s+(?:${CHAPTER_PATTERN})$`, "iu"), "")
+        if (!books.has(cleanBook.toLowerCase().split(/\s+/).pop()!)) return match // "of that chapter 13 verse 16"
         const joinerStr = (joiner || "").toLowerCase()
         const isJoinerWord = new RegExp(`^(?:${JOINER_PATTERN})$`, "i").test(joinerStr)
         // "Genesis 1 and 2" is two chapters, not chapter 1 verse 2
@@ -69,6 +105,8 @@ export function normalizeReferences(text: string, cacheData: Pick<BibleReference
 
     // 10. Split concatenated 3- and 4-digit reference numbers (e.g., "John 316" -> "John 3:16", "Psalms 4610" -> "Psalms 46:10")
     normalized = normalized.replace(/\b((?:[1-3]\s+)?[\p{L}]+)\s+(\d{3,4})\b/giu, (match, book, digits) => {
+        if (cacheData.referenceIndex.has(`${book.toLowerCase()} ${digits}`)) return match // "Psalm 103"
+
         let chap = 0
         let verse = 0
         if (digits.length === 3) {

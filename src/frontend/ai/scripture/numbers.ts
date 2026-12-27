@@ -93,9 +93,9 @@ export function normalizeNumbers(text: string, bookNames?: string[]): string {
     normalized = normalized.replace(SINGLE_NUMBER_REGEX, (match, _p1, offset, str) => {
         const lower = match.toLowerCase()
         if (bookFirstWords?.has("revelation") && NOT_NUMBERS_IN_ENGLISH.has(lower)) return match
-        // Don't convert cardinal 1-3 words (e.g. "to", "en") right before a book name; numbered books use ordinals ("second", "andre")
+        // Don't convert cardinal 1-3 words (e.g. "to", "en") right before a book name ("the next one. James 1"); numbered books use ordinals ("second", "andre")
         if (bookFirstWords && UNIT_WORDS[lower] !== undefined && UNIT_WORDS[lower] <= 3) {
-            const nextWord = str.slice(offset + match.length).match(/^\s+([\p{L}]+)/u)?.[1]
+            const nextWord = str.slice(offset + match.length).match(/^[\s.,]+([\p{L}]+)/u)?.[1]
             if (nextWord && bookFirstWords.has(nextWord)) return match
         }
         const val = ALL_NUMBER_WORDS[lower]

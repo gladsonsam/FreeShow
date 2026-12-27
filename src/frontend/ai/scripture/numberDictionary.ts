@@ -2,6 +2,7 @@
 
 export const UNIT_WORDS: Record<string, number> = {
     // English
+    zero: 0,
     one: 1,
     two: 2,
     three: 3,
