@@ -43,6 +43,10 @@ const MULTIPLIER_WORDS = [...Object.keys(UNIT_WORDS), ...Object.keys(ORDINAL_UNI
 // Hundred regex: matches "2 cent 16", "deux cents seize", "to hundre og seksten", "one hundred and nineteen", etc.
 const HUNDRED_PATTERN = new RegExp(`\\b(?:(\\d+|${MULTIPLIER_WORDS})\\s*)?(${HUNDRED_WORD_KEYS})\\s*(?:(?:${CONNECTOR_PATTERN})\\s*)?(\\d+|${SORTED_NUMBER_WORDS.join("|")})?\\b`, "giu")
 
+// Number words of other languages that are something else in English, such as Portuguese "um".
+// Book names are said in the language of the Bible, and so are the numbers that belong to them.
+const NOT_NUMBERS_IN_ENGLISH = new Set(["um", "to", "en", "un", "dos", "sei", "ni", "ti"])
+
 export function normalizeNumbers(text: string, bookNames?: string[]): string {
     let normalized = text.toLowerCase()
     const bookFirstWords = bookNames?.length ? new Set(bookNames.map((b) => b.toLowerCase().split(/\s+/)[0])) : null
@@ -88,6 +92,7 @@ export function normalizeNumbers(text: string, bookNames?: string[]): string {
     // 5. Convert single-word cardinal and ordinal numbers ("trois" -> "3", "seize" -> "16", "eighth" -> "8")
     normalized = normalized.replace(SINGLE_NUMBER_REGEX, (match, _p1, offset, str) => {
         const lower = match.toLowerCase()
+        if (bookFirstWords?.has("revelation") && NOT_NUMBERS_IN_ENGLISH.has(lower)) return match
         // Don't convert cardinal 1-3 words (e.g. "to", "en") right before a book name; numbered books use ordinals ("second", "andre")
         if (bookFirstWords && UNIT_WORDS[lower] !== undefined && UNIT_WORDS[lower] <= 3) {
             const nextWord = str.slice(offset + match.length).match(/^\s+([\p{L}]+)/u)?.[1]

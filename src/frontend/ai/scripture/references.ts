@@ -1,7 +1,7 @@
-import type { BibleCacheData } from "./BibleCacheManager"
+import type { BibleReferenceData } from "./BibleCacheManager"
 import { CHAPTER_PATTERN, JOINER_PATTERN, normalizeBookName, OF_PATTERN, ORDINAL_PREFIX_PATTERN, PSALM_NORMALIZATION_MAP, PSALM_PATTERN, RANGE_PATTERN, THE_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
 
-export function normalizeReferences(text: string, cacheData: BibleCacheData): string {
+export function normalizeReferences(text: string, cacheData: Pick<BibleReferenceData, "referenceIndex">): string {
     let normalized = text
 
     // 1. Remove punctuation that breaks numbered books and normalize ordinal book prefixes (e.g., "1, john 4" or "first, john" -> "1 john")
@@ -93,7 +93,7 @@ export function normalizeReferences(text: string, cacheData: BibleCacheData): st
 }
 
 // Resolves single-chapter books dynamically using reference index metadata.
-function isSingleChapterBook(bookName: string, cacheData: BibleCacheData): boolean {
+function isSingleChapterBook(bookName: string, cacheData: Pick<BibleReferenceData, "referenceIndex">): boolean {
     const lowerBook = bookName.toLowerCase().trim()
     const chap1Key = `${lowerBook} 1`
     const chap2Key = `${lowerBook} 2`

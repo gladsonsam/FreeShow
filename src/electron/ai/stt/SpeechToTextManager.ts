@@ -94,6 +94,10 @@ export class SpeechToText {
         this.easeOff()
     }
 
+    static listenClosely() {
+        this.helpers.quick?.transcriber.listenClosely()
+    }
+
     // Finding a song takes one window in twelve seconds. More are only of use for final text, and
     // to mark slides when the lyrics follower doesn't.
     private static easeOff() {

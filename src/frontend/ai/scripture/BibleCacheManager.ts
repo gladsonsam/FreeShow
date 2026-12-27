@@ -2,6 +2,7 @@ import { get } from "svelte/store"
 import type { MatchResult } from "../../../types/ai/Ai"
 import { loadJsonBible } from "../../components/drawer/bible/scripture"
 import { scriptures } from "../../stores"
+import { ReferenceDetector, type BibleSearchDetector } from "./BibleSearchDetector"
 import BibleSearchWorker from "./bibleSearch.worker?worker&inline"
 
 export interface BibleCacheData {
@@ -20,16 +21,16 @@ export interface BibleCacheData {
     totalVerses: number
 }
 
-/** Searches one Bible, away from the thread that draws the window: a quote takes a while to find. */
-export interface BibleSearch {
-    search(transcript: string, currentlyOutputted: string, isCancelled?: () => boolean, referencesOnly?: boolean): Promise<MatchResult | null>
-}
+export type BibleReferenceData = Pick<BibleCacheData, "referenceIndex" | "bookNames" | "refRegex" | "vocabToIdMap" | "wordIdf" | "verseTokensOffsets" | "verseTokens">
+
+/** Searches one Bible. A quote takes a while to find, so that is done away from the thread that draws the window. */
+export type BibleSearch = Pick<BibleSearchDetector, "findReference" | "isReferenceBegun" | "isWithin" | "isSameChapter" | "findVerseBeingRead" | "findQuote">
 
 export class BibleCacheManager {
     private static cachePromises: Map<string, Promise<BibleSearch | null>> = new Map()
 
     private static worker: Worker | null = null
-    private static requests: Map<number, (match: MatchResult | null) => void> = new Map()
+    private static requests: Map<number, (result: any) => void> = new Map()
     private static latestRequest = 0
 
     public static getCache(bibleId: string): Promise<BibleSearch | null> {
@@ -53,17 +54,18 @@ export class BibleCacheManager {
             this.getWorker().postMessage({ type: "book", bibleId, book })
             await new Promise((resolve) => setTimeout(resolve, 0))
         }
-        await this.request({ type: "build", bibleId })
+        // A reference must not wait for the search for a quote, and takes less time than asking the worker.
+        const references = new ReferenceDetector((await this.request<BibleReferenceData>({ type: "build", bibleId }))!)
 
-        return {
-            search: async (transcript, currentlyOutputted, isCancelled, referencesOnly = false) => {
-                const match = await this.request({ type: "search", bibleId, transcript, currentlyOutputted, referencesOnly })
+        return Object.assign(references, {
+            findQuote: async (transcript: string, passage = "", isCancelled?: () => boolean) => {
+                const match = await this.request<MatchResult>({ type: "search", bibleId, transcript, passage })
                 return isCancelled?.() ? null : match
             }
-        }
+        })
     }
 
-    private static request(message: object): Promise<MatchResult | null> {
+    private static request<T>(message: object): Promise<T | null> {
         return new Promise((resolve) => {
             const request = ++this.latestRequest
             this.requests.set(request, resolve)
@@ -75,8 +77,8 @@ export class BibleCacheManager {
         if (this.worker) return this.worker
 
         this.worker = new BibleSearchWorker()
-        this.worker.onmessage = ({ data }: MessageEvent<{ request: number; match: MatchResult | null }>) => {
-            this.requests.get(data.request)?.(data.match)
+        this.worker.onmessage = ({ data }: MessageEvent<{ request: number; result: unknown }>) => {
+            this.requests.get(data.request)?.(data.result)
             this.requests.delete(data.request)
         }
         this.worker.onerror = (err) => console.error("Bible search failed:", err.message)

@@ -1,16 +1,122 @@
 import type { MatchResult } from "../../../types/ai/Ai"
-import type { BibleCacheData } from "./BibleCacheManager"
-import { normalizeMishearings } from "./mishearings"
+import type { BibleCacheData, BibleReferenceData } from "./BibleCacheManager"
+import { tokenizeText } from "./buildBibleCache"
+import { normalizeMishearings, normalizeMisheardVerse } from "./mishearings"
 import { normalizeNumbers } from "./numbers"
-import { normalizeBookName, RANGE_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
+import { CHAPTER_PATTERN, normalizeBookName, RANGE_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
 import { normalizeReferences } from "./references"
 
 const MAX_BONUS = 1.6 * 1.25 // exact phrase, in the verse on screen
 
-export class BibleSearchDetector {
-    constructor(private cacheData: BibleCacheData) {}
+const MIN_VARIETY = 0.55 // different words, of the last ones said
 
-    public findReferenceMatch(cleanInput: string): MatchResult | null {
+// Reading on in the passage at hand
+const READING_WORDS = 7
+const READING_GAP = 1.5 // a word misheard, left out or translated differently
+const READING_MIN_WORDS = 3
+const EXPECTED_WEIGHT = 7 // the verse at hand and the next one
+const UNEXPECTED_WEIGHT = 14 // others in the chapter
+const EXPECTED_BONUS = 1.2 // of two that sound the same
+
+type Found = MatchResult & { end: number }
+
+/** Finds what is said by its reference. Quick enough to do at every word, unlike looking for a quote. */
+export class ReferenceDetector<T extends BibleReferenceData = BibleReferenceData> {
+    constructor(protected cacheData: T) {}
+
+    /** @param passage the one shown or spoken of last, which "verse 4" belongs to */
+    public findReference(transcript: string, passage = ""): MatchResult | null {
+        const texts = [...new Set([normalizeMishearings(transcript), transcript])].map((text) => normalizeReferences(normalizeMisheardVerse(normalizeNumbers(text, this.cacheData.bookNames)), this.cacheData))
+        for (const text of texts) {
+            const reference = this.findReferenceMatch(text)
+            const verse = this.findStandaloneVerseMatch(text, passage)
+            const match = reference && verse ? (verse.end > reference.end ? verse : reference) : reference || verse
+            if (match) return { type: match.type, content: match.content, confidence: match.confidence }
+        }
+        return null
+    }
+
+    /** Whether a reference is being said, so that the rest of it is worth waiting for. */
+    public isReferenceBegun(transcript: string): boolean {
+        this.begun ||= new RegExp(`(?<!\\p{L})(?:${this.cacheData.bookNames.map((name) => name.toLowerCase().replace(/^\d+\s+/, "")).join("|")}|${CHAPTER_PATTERN}|${VERSE_PATTERN})(?!\\p{L})[^\\p{L}]*(?:[\\p{L}\\d]+[^\\p{L}\\d]*){0,4}$`, "iu")
+        const lastWords = transcript.split(/\s+/).slice(-8).join(" ")
+        return this.begun.test(normalizeReferences(lastWords.toLowerCase(), this.cacheData))
+    }
+    private begun: RegExp | null = null
+
+    /** Whether one passage lies within another, which may name the book differently. */
+    public isWithin(reference: string, passage: string): boolean {
+        const [part, whole] = [this.findPassage(reference), this.findPassage(passage)]
+        return !!part && !!whole && part.chapter === whole.chapter && part.first >= whole.first && part.last <= whole.last
+    }
+
+    public isSameChapter(reference: string, other: string): boolean {
+        const passage = this.findPassage(reference)
+        return !!passage && passage.chapter === this.findPassage(other)?.chapter
+    }
+
+    protected findPassage(reference: string) {
+        const match = this.findReferenceMatch(normalizeReferences(reference.toLowerCase(), this.cacheData))
+        const parsed = match && this.parseReference(match.content)
+        const chapter = parsed && this.cacheData.referenceIndex.get(`${parsed.book.toLowerCase()} ${parsed.chapter}`)
+        return chapter ? { chapter, first: Number(match.content.match(/:(\d+)/)![1]), last: parsed.verse } : null
+    }
+
+    /**
+     * A verse of the passage's chapter that is being read out.
+     * @param isReadingOn verse after verse is shown, so the next one is wanted as soon as this one ends
+     */
+    public findVerseBeingRead(transcript: string, passage: string, isReadingOn = false): MatchResult | null {
+        const current = this.findPassage(passage)
+        if (!current) return null
+
+        const { vocabToIdMap, wordIdf, verseTokens, verseTokensOffsets } = this.cacheData
+        const said = tokenizeText(transcript)
+            .slice(-READING_WORDS)
+            .map((word) => vocabToIdMap.get(word) ?? -1)
+
+        // Weight of the words in common, in the same order, up to one of the last two said.
+        type Common = { weight: number; words: number; left: number }
+        const none: Common = { weight: 0, words: 0, left: 0 }
+        const gap = ({ weight, words, left }: Common) => (weight > READING_GAP ? { weight: weight - READING_GAP, words, left } : none)
+        const compare = (verseId: number) => {
+            const end = verseTokensOffsets[verseId + 1]
+            let above = said.map(() => none)
+            let best = none
+            for (let i = verseTokensOffsets[verseId]; i < end; i++) {
+                const row: Common[] = []
+                said.forEach((word, j) => {
+                    const before = above[j - 1] || none
+                    const options = [gap(above[j]), gap(row[j - 1] || none)]
+                    if (word === verseTokens[i]) options.push({ weight: before.weight + wordIdf[word], words: before.words + 1, left: end - 1 - i })
+                    row[j] = options.reduce((a, b) => (b.weight > a.weight ? b : a))
+                    if (word === verseTokens[i] && j >= said.length - 2 && row[j].weight >= best.weight) best = row[j]
+                })
+                above = row
+            }
+            return best
+        }
+
+        const { chapter, first, last } = current
+        let verse = 0
+        let read = none
+        for (let number = 1; number <= chapter.verseCount; number++) {
+            const common = compare(chapter.startVerseId + number - 1)
+            const isExpected = number >= first && number <= last + 1
+            if (common.words < READING_MIN_WORDS || common.weight < (isExpected ? EXPECTED_WEIGHT : UNEXPECTED_WEIGHT)) continue
+            const weight = common.weight * (isExpected ? EXPECTED_BONUS : 1)
+            if (weight <= read.weight) continue
+            verse = number
+            read = { ...common, weight }
+        }
+        if (!verse) return null
+
+        if (isReadingOn && verse === last && read.left <= 1 && verse < chapter.verseCount) verse++
+        const isNext = verse === last + 1
+        return { type: "scripture", content: `${chapter.bookName} ${chapter.chapterNumber}:${verse}`, confidence: isNext ? 85 : 80, scriptureMatchType: "content" }
+    }
+
+    public findReferenceMatch(cleanInput: string): Found | null {
         if (!this.cacheData.refRegex) return null
 
         const globalRegex = new RegExp(this.cacheData.refRegex.source, "giu")
@@ -39,7 +145,8 @@ export class BibleSearchDetector {
                 return {
                     type: "scripture",
                     content: `${chapterData.bookName} ${chapterData.chapterNumber}:1`,
-                    confidence: 75
+                    confidence: 75,
+                    end: matchIndex + matchLength
                 }
             }
 
@@ -53,17 +160,18 @@ export class BibleSearchDetector {
             return {
                 type: "scripture",
                 content: referenceContent,
-                confidence: 98
+                confidence: 98,
+                end: matchIndex + matchLength
             }
         }
 
         return null
     }
 
-    public findStandaloneVerseMatch(cleanInput: string, currentlyOutputted?: string | null): MatchResult | null {
+    public findStandaloneVerseMatch(cleanInput: string, currentlyOutputted?: string | null): Found | null {
         const verseRegex = new RegExp(`\\b(?:${VERSE_PATTERN})\\s*(\\d+)(?:\\s*(?:[-–—]|${RANGE_PATTERN})\\s*(\\d+))?\\b`, "giu")
         const matches = Array.from(cleanInput.matchAll(verseRegex))
-        if (matches.length === 0) return this.findNextVerseCue(cleanInput, currentlyOutputted)
+        if (matches.length === 0) return null
 
         for (let i = matches.length - 1; i >= 0; i--) {
             const match = matches[i]
@@ -77,59 +185,46 @@ export class BibleSearchDetector {
 
             const priorText = cleanInput.slice(0, matchIndex)
             const inlineRef = this.findReferenceMatch(priorText)
-            const targetRef = inlineRef?.content || currentlyOutputted
+            const current = this.findPassage(inlineRef?.content || currentlyOutputted || "")
+            if (!current) continue
 
-            if (!targetRef) continue
-
-            const parsedCurrent = this.parseReference(targetRef)
-            if (!parsedCurrent) continue
-
-            const refKey = `${parsedCurrent.book.toLowerCase()} ${parsedCurrent.chapter}`
-            const chapterData = this.cacheData.referenceIndex.get(refKey)
-
-            if (!chapterData || startVerseNum < 1 || startVerseNum > chapterData.verseCount) continue
+            // "chapter 5, verse 2", of the same book
+            const saidChapter = priorText.match(new RegExp(`(?:${CHAPTER_PATTERN})\\s*(\\d+)[\\s,.]*$`, "iu"))?.[1]
+            const chapterData = saidChapter ? this.cacheData.referenceIndex.get(`${current.chapter.bookName.toLowerCase()} ${saidChapter}`) : current.chapter
+            if (!chapterData) continue
+            if (startVerseNum < 1 || startVerseNum > chapterData.verseCount) continue
 
             let referenceContent = `${chapterData.bookName} ${chapterData.chapterNumber}:${startVerseNum}`
             if (endVerseNum && endVerseNum > startVerseNum) {
                 referenceContent += `-${endVerseNum}`
             }
 
-            const isSequential = startVerseNum === parsedCurrent.verse + 1
+            const isSequential = chapterData === current.chapter && startVerseNum === current.last + 1
 
             return {
                 type: "scripture",
                 content: referenceContent,
-                confidence: isSequential ? 85 : 80
+                confidence: isSequential ? 85 : 80,
+                end: matchIndex + matchLength
             }
         }
 
         return null
     }
 
-    private tokenizeText(text: string): string[] {
-        if (!text || typeof text !== "string") return []
-        return text
-            .toLowerCase()
-            .replace(/['’`\-_]/g, " ")
-            .replace(/[^\p{L}\p{N}\s]/gu, "")
-            .split(/\s+/)
-            .filter((w) => w.length > 1)
+    protected parseReference(refStr: string): { book: string; chapter: number; verse: number } | null {
+        if (!refStr) return null
+        const match = refStr.match(/^((?:[1-3]\s+)?[\p{L}\s]+)\s+(\d+):(\d+)(?:-(\d+))?$/u)
+        if (!match) return null
+        return {
+            book: match[1].trim(),
+            chapter: parseInt(match[2], 10),
+            verse: match[4] ? parseInt(match[4], 10) : parseInt(match[3], 10)
+        }
     }
+}
 
-    // a reader says the verse number before each verse
-    private findNextVerseCue(cleanInput: string, currentlyOutputted?: string | null): MatchResult | null {
-        const current = currentlyOutputted ? this.parseReference(currentlyOutputted) : null
-        if (!current) return null
-
-        const cue = Number(cleanInput.slice(-40).match(/\b(\d+)\b(?!.*\b\d+\b)/)?.[1])
-        if (cue !== current.verse + 1 && cue !== current.verse + 2) return null
-
-        const chapterData = this.cacheData.referenceIndex.get(`${current.book.toLowerCase()} ${current.chapter}`)
-        if (!chapterData || cue > chapterData.verseCount) return null
-
-        return { type: "scripture", content: `${chapterData.bookName} ${chapterData.chapterNumber}:${cue}`, confidence: 85 }
-    }
-
+export class BibleSearchDetector extends ReferenceDetector<BibleCacheData> {
     // share of the verse's word weight that the spoken words account for
     private verseCoverage(verseId: number, queryWords: Set<number>): number {
         let total = 0
@@ -193,17 +288,6 @@ export class BibleSearchDetector {
         return { bonus: 1.0, maxRun, matchingBigrams }
     }
 
-    private parseReference(refStr: string): { book: string; chapter: number; verse: number } | null {
-        if (!refStr) return null
-        const match = refStr.match(/^((?:[1-3]\s+)?[\p{L}\s]+)\s+(\d+):(\d+)(?:-(\d+))?$/u)
-        if (!match) return null
-        return {
-            book: match[1].trim(),
-            chapter: parseInt(match[2], 10),
-            verse: match[4] ? parseInt(match[4], 10) : parseInt(match[3], 10)
-        }
-    }
-
     private getUpcomingVerseMap(currentRefStr: string, maxLookahead: number = 3): Map<number, number> {
         const upcoming = new Map<number, number>()
         const parsed = this.parseReference(currentRefStr)
@@ -243,8 +327,12 @@ export class BibleSearchDetector {
         const parsedCurrent = this.parseReference(currentlyOutputted || "")
         const upcomingVerseMap = this.getUpcomingVerseMap(currentlyOutputted || "", 3)
 
-        const allTokens = this.tokenizeText(cleanInput)
+        const allTokens = tokenizeText(cleanInput)
         if (allTokens.length < 4) return null
+
+        // "Praise the Lord, praise the Lord, amen, amen" is praise and not a quote
+        const lately = allTokens.slice(-20)
+        if (lately.length >= 8 && new Set(lately).size < lately.length * MIN_VARIETY) return null
 
         const windowSizes = [20, 60, 80, 120]
         let bestResult: { match: MatchResult | null; hasAnyCandidates: boolean; isAmbiguous: boolean } | null = null
@@ -482,38 +570,19 @@ export class BibleSearchDetector {
         }
     }
 
-    private readonly DEBUG_MODE = false
-    public async search(transcript: string, currentlyOutputted: string, isCancelled?: () => boolean, referencesOnly = false): Promise<MatchResult | null> {
-        if (this.DEBUG_MODE) console.log("[DETECTION] Starting search with transcript:", transcript)
-        if (isCancelled?.()) return null
-
-        const mishearingsCorrected = normalizeMishearings(transcript)
-        const rawNormalizedNumbers = normalizeNumbers(transcript, this.cacheData.bookNames)
-        const mishearingsNormalizedNumbers = normalizeNumbers(mishearingsCorrected, this.cacheData.bookNames)
-
-        const rawNormalized = normalizeReferences(rawNormalizedNumbers, this.cacheData)
-        const mishearingsNormalized = normalizeReferences(mishearingsNormalizedNumbers, this.cacheData)
-
-        if (this.DEBUG_MODE) console.log("[DETECTION] Mishearings corrected:", mishearingsCorrected)
-        if (this.DEBUG_MODE) console.log("[DETECTION] Mishearings normalized:", mishearingsNormalized)
-
-        const refMatch = this.findReferenceMatch(mishearingsNormalized) || this.findReferenceMatch(rawNormalized) || this.findStandaloneVerseMatch(mishearingsNormalized, currentlyOutputted) || this.findStandaloneVerseMatch(rawNormalized, currentlyOutputted)
-
-        if (this.DEBUG_MODE) console.log("[DETECTION] Reference match result:", refMatch)
-
-        if (isCancelled?.()) return null
-
-        // explicit book/chapter/verse reference has priority, and must not wait for the text search
-        if (refMatch && refMatch.confidence >= 75) return refMatch
-        if (referencesOnly) return null
+    /** @param passage the one shown or spoken of last, where the next quote is likely from */
+    public async findQuote(transcript: string, passage = "", isCancelled?: () => boolean): Promise<MatchResult | null> {
+        const current = this.findPassage(passage) // another Bible may name the book differently
+        passage = current ? `${current.chapter.bookName} ${current.chapter.chapterNumber}:${current.last}` : ""
 
         // 1. Run active-context and fresh-context evaluations simultaneously
+        const mishearingsCorrected = normalizeMishearings(transcript)
         const hasMishearings = mishearingsCorrected !== transcript.toLowerCase()
-        const activeRawPromise = this.findContentMatch(transcript, currentlyOutputted, isCancelled)
-        const activeMishearingPromise = hasMishearings ? this.findContentMatch(mishearingsCorrected, currentlyOutputted, isCancelled) : activeRawPromise
+        const activeRawPromise = this.findContentMatch(transcript, passage, isCancelled)
+        const activeMishearingPromise = hasMishearings ? this.findContentMatch(mishearingsCorrected, passage, isCancelled) : activeRawPromise
 
-        const freshRawPromise = currentlyOutputted ? this.findContentMatch(transcript, null, isCancelled) : Promise.resolve(null)
-        const freshMishearingPromise = currentlyOutputted && hasMishearings ? this.findContentMatch(mishearingsCorrected, null, isCancelled) : freshRawPromise
+        const freshRawPromise = passage ? this.findContentMatch(transcript, null, isCancelled) : Promise.resolve(null)
+        const freshMishearingPromise = passage && hasMishearings ? this.findContentMatch(mishearingsCorrected, null, isCancelled) : freshRawPromise
 
         const [activeRaw, activeMishearing, freshRaw, freshMishearing] = await Promise.all([activeRawPromise, activeMishearingPromise, freshRawPromise, freshMishearingPromise])
 
@@ -531,8 +600,6 @@ export class BibleSearchDetector {
         } else {
             bestContentMatch = activeMatch || freshMatch
         }
-
-        if (this.DEBUG_MODE) console.log("[DETECTION] Best content match:", bestContentMatch)
 
         return bestContentMatch || null
     }
