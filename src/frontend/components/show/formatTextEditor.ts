@@ -1,4 +1,4 @@
-import { get } from "svelte/store"
+﻿import { get } from "svelte/store"
 import { uid } from "uid"
 import type { Chords, Item, Line, Show, Slide, SlideData } from "../../../types/Show"
 import { VIRTUAL_BREAK_CHAR } from "../../show/slides"
@@ -44,6 +44,7 @@ export function formatText(text: string, showId = "", itemIndex = 0) {
 
     let newLayoutSlides: SlideData[] = []
 
+    const updatedIds = new Set<string>()
     const doneGroupedSlides: { text: string; slides: Slide[] }[] = []
     groupedNewSlides.forEach(({ text: newText, slides: slidesNew }) => {
         let matchFound = false
@@ -58,14 +59,18 @@ export function formatText(text: string, showId = "", itemIndex = 0) {
             const id = old.slides[0].id || ""
             newLayoutSlides.push({ id })
 
+            // keep edits when a repeated group appears multiple times and only one copy was changed
+            if (updatedIds.has(id) && old.slides.every((s, i) => getSlideSignature(s) === getSlideSignature(slidesNew[i]))) return
+            updatedIds.add(id)
+
             // update slide content
             newSlides[id] = slidesNew.shift()!
 
-            // set children
+            // set children (reuse existing child IDs when present)
             if (slidesNew.length) {
                 const newChildren: string[] = []
-                slidesNew.forEach((slide) => {
-                    const childId = uid()
+                slidesNew.forEach((slide, i) => {
+                    const childId = show.slides?.[id]?.children?.[i] || uid()
                     newChildren.push(childId)
                     newSlides[childId] = slide
                 })
@@ -100,7 +105,7 @@ export function formatText(text: string, showId = "", itemIndex = 0) {
         if (!layoutId) return
     }
 
-    const oldLayoutSlides = show.layouts[layoutId]?.slides || []
+    const oldLayoutSlides = (show.layouts[layoutId]?.slides || []).filter(Boolean)
     const oldLayoutSlideIds: string[] = oldLayoutSlides.map(({ id }) => id)
 
     // add back all slides without text
@@ -167,7 +172,7 @@ export function formatText(text: string, showId = "", itemIndex = 0) {
 
     let allUsedSlidesIds: string[] = []
     Object.values(show.layouts).forEach(({ slides: layoutSlides }) => {
-        allUsedSlidesIds = allUsedSlidesIds.concat(layoutSlides.map(({ id }) => id))
+        allUsedSlidesIds = allUsedSlidesIds.concat((layoutSlides || []).filter(Boolean).map(({ id }) => id))
     })
     allUsedSlidesIds = removeDuplicates(allUsedSlidesIds)
 
@@ -226,7 +231,7 @@ export function formatText(text: string, showId = "", itemIndex = 0) {
                 })
 
                 // add auto size etc.
-                const textboxKeys = ["auto", "actions", "autoFontSize", "bindings", "chords", "textFit"]
+                const textboxKeys = ["auto", "actions", "bindings", "chords", "textFit"]
                 textboxKeys.forEach((key) => {
                     if (b[key]) item[key] = b[key]
                 })
@@ -234,9 +239,43 @@ export function formatText(text: string, showId = "", itemIndex = 0) {
             // newSlides[slideId].items = slide.items
         } else if (show.slides?.[slideId] && itemIndex === 0) {
             // add back full old slide including its style
-            // only if text content is the same ??
             // skip when itemIndex > 0: the newly parsed items must be preserved
+            const parsedTextboxes = getTextboxes(slide.items || [])
             slide = clone(show.slides[slideId])
+            getTextboxesIndexes(slide.items || [])
+                .sort((a, b) => a - b)
+                .forEach((index, i) => {
+                    const oldItem = slide.items[index]
+                    const newItem = parsedTextboxes[i]
+                    if (!oldItem || !newItem) return
+
+                    if (newItem.language) oldItem.language = newItem.language
+                    else delete oldItem.language
+
+                    const oldLines = oldItem.lines || []
+                    const newLines = newItem.lines || []
+                    if (newLines.length !== oldLines.length) return
+
+                    oldLines.forEach((oldLine, j) => {
+                        const newLine = newLines[j]
+                        if (!newLine) return
+
+                        const newText = newLine.text?.map((a) => a.value).join("") || ""
+                        if (oldLine.text?.[0] && (oldLine.text?.map((a) => a.value).join("") || "") !== newText) {
+                            oldLine.text = [{ ...oldLine.text[0], value: newText }]
+                            delete oldItem.autoFontSize
+                        }
+
+                        const oldChords = oldLine.chords || []
+                        const newChords = newLine.chords || []
+                        if (newChords.length) {
+                            oldLine.chords = newChords.map((c) => oldChords.find((oc) => oc.pos === c.pos && oc.key === c.key) || c)
+                        } else {
+                            delete oldLine.chords
+                        }
+                    })
+                })
+
             newSlides[slideId] = slide
         } else if (parentStyles[slideId]) {
             // newly split and created slide
@@ -288,7 +327,7 @@ export function formatText(text: string, showId = "", itemIndex = 0) {
                 if (newItems.length) {
                     items = items.concat(newItems)
                     // remove empty items
-                    items = items.filter((item) => (item.type || "text") !== "text" || getItemText(item).length)
+                    items = items.filter((item) => (item.type || "text") !== "text" || getItemText(item).length || hasChords(item))
                 }
             }
         }
@@ -323,6 +362,10 @@ export function formatText(text: string, showId = "", itemIndex = 0) {
     // if (!show.settings.template) show.settings.template = "default"
 
     history({ id: "UPDATE", newData: { data: show }, oldData: { id: showId }, location: { page: "show", id: "show_key" } })
+}
+
+function getSlideSignature(slide?: Slide): string {
+    return JSON.stringify(getTextboxes(slide?.items || []).map((item) => [item.language || "", (item.lines || []).map((l) => [l.text?.map((a) => a.value).join("") || "", (l.chords || []).map((c) => [c.pos, c.key])])]))
 }
 
 function getSlide(slideText: string): Slide {
@@ -470,6 +513,10 @@ function groupSlides(slides: Slide[], itemIndex = 0) {
     return slideGroups
 }
 
+function hasChords(item: Item): boolean {
+    return !!item?.lines?.some((line) => line.chords?.length)
+}
+
 export function getTextboxesIndexes(items: Item[]): number[] {
     const indexes: number[] = []
 
@@ -478,7 +525,7 @@ export function getTextboxesIndexes(items: Item[]): number[] {
 
         // add if special (otherwise it's removed on change)
         // let special = isEmptyOrSpecial(item)
-        const empty = isEmpty(item)
+        const empty = isEmpty(item) && !hasChords(item)
         if (empty) return
 
         indexes.push(i)
@@ -490,7 +537,7 @@ export function getTextboxesIndexes(items: Item[]): number[] {
 function removeEmptyTextboxes(items: Item[]) {
     return items.filter((item) => {
         if ((item.type || "text") !== "text") return true
-        return getItemText(item).length
+        return getItemText(item).length || hasChords(item)
     })
 }
 

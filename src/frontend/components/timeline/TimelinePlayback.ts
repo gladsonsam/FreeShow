@@ -159,7 +159,7 @@ export class TimelinePlayback {
         }
 
         this.isPlaying = false
-        this.setTime(0)
+        if (!this.receiveTime) this.setTime(0)
         this.stopLoop()
         this.stopListeners()
 
@@ -198,6 +198,11 @@ export class TimelinePlayback {
         this.actions = actions
         this.updateDuration()
         this.resolveMediaPaths(actions)
+    }
+
+    getNextActionTime(type?: TimelineAction["type"]): number | null {
+        const nextAction = this.actions.filter((action) => action.time > this.currentTime && (!type || action.type === type)).sort((a, b) => a.time - b.time)[0]
+        return nextAction ? nextAction.time : null
     }
 
     private async resolveMediaPaths(actions: TimelineAction[]) {
@@ -305,8 +310,11 @@ export class TimelinePlayback {
             if (updateTime) this.currentTime += delta
         }
 
-        const previousTime = this.previousTickTime
+        let previousTime = this.previousTickTime
         this.previousTickTime = this.currentTime
+
+        // avoid sweeping cues when receiving timecode jumps forward (by over 2 seconds)
+        if (this.receiveTime && this.currentTime - previousTime > 2000) previousTime = this.currentTime
 
         this.hasPlayed = []
 
@@ -679,7 +687,6 @@ export class TimelinePlayback {
         if (shouldSend) sendMain(Main.TIMECODE_START, { type, mode, framerate, data })
 
         if (type === "receive" && mode === "LTC") {
-            this.setTime(0)
             startListeningLTC()
         }
     }

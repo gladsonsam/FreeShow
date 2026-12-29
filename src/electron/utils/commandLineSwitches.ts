@@ -16,12 +16,6 @@ export function applyCommandLineSwitches() {
 }
 
 function applyLinuxSwitches() {
-    // Note: Electron 38+ defaults --ozone-platform-hint to "auto", which selects native Wayland when
-    // WAYLAND_DISPLAY is set. Chromium initializes the Ozone backend before main-process JS runs,
-    // so app.commandLine.appendSwitch("ozone-platform", "x11") here is too late to switch platforms.
-    // Users on Wayland who need multi-monitor output window positioning (setPosition/setBounds) or
-    // Ctrl+click window dragging should launch with --ozone-platform=x11 on the CLI / .desktop entry.
-
     // Keep vsync enabled by default for smooth frame pacing on visible output windows;
     // updateOsrPaintDrive() already drives offscreen paints on Linux. Headless/compositor-less
     // setups where BeginFrame stalls can opt in with FS_LINUX_DISABLE_VSYNC=1.
@@ -41,11 +35,14 @@ function applyLinuxSwitches() {
     const linuxVaapi = process.env.FS_LINUX_VAAPI
     const renderNodePinned = app.commandLine.hasSwitch("render-node-override")
     if (linuxVaapi === "0") {
+        // we need to manually pass "disable-accelerated-video-decode" because Chromium has enabled this by default in newer versions
+        app.commandLine.appendSwitch("disable-accelerated-video-decode")
         console.info("[LINUX] FS_LINUX_VAAPI=0: VA-API hardware video decode DISABLED")
     } else if (renderNodePinned && !linuxVaapi) {
         // On multi-GPU Linux with --render-node-override, VA-API can decode on a different
         // DRM node than Chromium's pinned GBM device, causing gbm_bo_import to fail and
         // crash the GPU process (exit_code=8704). Users can still opt in with FS_LINUX_VAAPI=1.
+        app.commandLine.appendSwitch("disable-accelerated-video-decode")
         console.info("[LINUX] VA-API hardware video decode skipped (--render-node-override is active; set FS_LINUX_VAAPI=1 to force)")
     } else if (config.get("disableHardwareAcceleration") !== true) {
         let vaapiFeatures = "AcceleratedVideoDecodeLinuxGL,AcceleratedVideoEncoder,VaapiIgnoreDriverChecks"

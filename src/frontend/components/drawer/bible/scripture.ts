@@ -14,6 +14,7 @@ import { requestMain, sendMain } from "../../../IPC/main"
 import { findBestBreak, splitTextContentInHalf } from "../../../show/slides"
 import { activeProject, activeScripture, activeShow, drawerTabsData, media, notFound, outLocked, overlays, scriptureHistory, scriptures, scripturesCache, scriptureSettings, styles, templates } from "../../../stores"
 import { trackScriptureUsage } from "../../../utils/analytics"
+import { markScriptureSaved } from "../../../utils/save"
 import { TemplateHelper } from "../../../utils/templates"
 import { getKey } from "../../../values/keys"
 import { customActionActivation } from "../../actions/actions"
@@ -122,8 +123,10 @@ async function getLocalBible(id: string) {
     if (Object.keys(metadata).length) localBible.metadata = metadata
     if (!localBible.name) localBible.name = scriptureData.name || ""
 
+    const cachedBible = clone(localBible)
+    markScriptureSaved(id, cachedBible)
     scripturesCache.update((a) => {
-        a[id] = clone(localBible)
+        a[id] = cachedBible
         return a
     })
 
@@ -714,16 +717,17 @@ function estimateLinesForVerses(verses: { text: string; verseId: string }[], cha
             }
         }
 
-        const words = text.split(/\s+/)
-        for (const word of words) {
-            if (!word) continue
+        const segmenter = new Intl.Segmenter(undefined, { granularity: "word" })
+        for (const { segment, isWordLike } of segmenter.segment(text)) {
+            if (!isWordLike && !segment.trim()) continue
+            const tokenWidth = segment.length
             if (currentLineLength === 0) {
-                currentLineLength = word.length
-            } else if (currentLineLength + 1 + word.length <= charsPerLine) {
-                currentLineLength += 1 + word.length
+                currentLineLength = tokenWidth
+            } else if (currentLineLength + 1 + tokenWidth <= charsPerLine) {
+                currentLineLength += 1 + tokenWidth
             } else {
                 lines++
-                currentLineLength = word.length
+                currentLineLength = tokenWidth
             }
         }
     }
@@ -1501,7 +1505,8 @@ function getDanglingBracketInfo(before: string, after: string): DanglingBracketI
     const bracketContent = (before.slice(lastOpen + 1) + after.slice(0, closingIndex)).replace(/[\[\]]/g, "").trim()
     if (!bracketContent.length) return null
 
-    const wordCount = bracketContent.split(/\s+/).filter(Boolean).length
+    const segmenter = new Intl.Segmenter(undefined, { granularity: "word" })
+    const wordCount = [...segmenter.segment(bracketContent)].filter((s) => s.isWordLike).length
     if (!wordCount || wordCount >= BRACKET_WORD_LIMIT) return null
 
     return { lastOpen }
@@ -1717,16 +1722,17 @@ function rebalanceHalves(first: string, second: string, maxLength: number, minSe
         return { first, second }
     }
 
-    const words = first.split(/\s+/).filter(Boolean)
+    const segmenter = new Intl.Segmenter(undefined, { granularity: "word" })
+    const words = [...segmenter.segment(first)].filter((s) => s.isWordLike || s.segment.trim())
     while (words.length > 1 && second.length < minSegmentLength) {
         const moved = words.pop()
         if (!moved) break
 
-        const candidateFirst = words.join(" ").trim()
-        const candidateSecond = `${moved} ${second}`.trim()
+        const candidateFirst = first.slice(0, moved.index).trim()
+        const sep = /\w$/.test(moved.segment) && /^\w/.test(second) ? " " : ""
+        const candidateSecond = `${moved.segment}${sep}${second}`.trim()
 
         if (!candidateFirst.length || candidateFirst.length > maxLength || candidateSecond.length > maxLength) {
-            words.push(moved)
             break
         }
 
