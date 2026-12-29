@@ -195,7 +195,7 @@ vec3 look(vec2 p) {
     journey: `
 vec3 look(vec2 p) {
     float r = length(p); vec2 d = p / max(r, .001); float ray = pow(noise(vec3(d * 6., T * .15 + S)) * .6 + noise(vec3(d * 17., T * .2)) * .5, 3.);
-    return C[0] * .15 + C[1] * exp(-r * 3.) * .5 + mix(C[2], C[3], exp(-r * 7.)) * (ray * exp(-r * 3.4) * .7 + exp(-r * 13.) * .8);
+    return C[0] * .15 + C[1] * exp(-r * 3.) * .5 + C[2] * (ray * exp(-r * 3.8) * .7 + exp(-r * 11.) * .45);
 }`,
     confetti: `vec3 look(vec2 p) { vec2 d = p - vec2(0, .7); return C[0] * .2 + mix(C[0], C[1], .7) * exp(-dot(d, d) * 2.6) * .3 * (.6 + .8 * haze(p, 1.6)); }`,
     rain: `vec3 look(vec2 p) { return C[0] * .3 + C[1] * smoothstep(-.3, 1.1, p.y + p.x * .3) * .2 * (.3 + haze(p, 2.)); }`,
@@ -293,9 +293,9 @@ vec4 cell(vec2 g, float spread) {
 vec3 look(vec2 p) {
     vec2 L = vec2(.45 * sin(S), .12), w = p - L; float len = length(w); vec2 g = spin(.5) * p * vec2(3., 4.6) + S; vec4 k = cell(g, .95), f = cell(g * 2.7 + 5. * h2(k.xy), .95); vec2 h = h2(k.xy + 9.), j = h2(f.xy + 3.);
     float sun = exp(-len * 2.1), flick = pow(.5 + .5 * sin(T * (.35 + .5 * j.x) + j.y * 40.), 3.), tone = pow(j.x, 2.2) * .9 + .12 + .5 * f.w * (j.y - .3), wave = smoothstep(.3, .7, noise(vec3((k.xy) * .4 - T * .08, T * .1 + S)));
-    vec3 hue = h.x < .4 ? C[1] * 1.5 : h.x < .8 ? C[2] : mix(C[2], C[3], .35), c = hue * max(tone, .03) * (.12 + 1.9 * sun + .7 * wave) + mix(hue, C[3], .5) * step(.8, j.y) * flick * (.25 + 1.8 * sun);
+    vec3 hue = h.x < .4 ? C[1] * 1.5 : h.x < .8 ? C[2] : mix(C[2], C[3], .08), c = hue * max(tone, .03) * (.1 + .8 * sun + .35 * wave) + mix(hue, C[3], .2) * step(.85, j.y) * flick * (.15 + .7 * sun);
     c += mix(hue, C[3], .4) * smoothstep(.035, .0, f.z) * (.06 + .4 * sun); float lead = smoothstep(.025, .045, k.z); c *= lead; c += hue * smoothstep(.11, .045, k.z) * lead * (.1 + .5 * sun);
-    vec2 q = p, st = (L - p) / 12.; float a = 0.; for (int i = 0; i < 12; i++) { q += st; a += noise(q * 9. + S); } return c + C[0] * .08 + mix(C[2], C[3], .3) * pow(a / 12., 3.) * exp(-len * 2.8) * 1.3;
+    vec2 q = p, st = (L - p) / 12.; float a = 0.; for (int i = 0; i < 12; i++) { q += st; a += noise(q * 9. + S); } return c + C[0] * .08 + C[2] * pow(a / 12., 3.) * exp(-len * 2.8) * .8;
 }`,
     cross: `
 float gap(vec2 p) { p.y -= .05; vec2 a = abs(p), b = abs(p - vec2(0, .1)); return min(max(a.x - .018, a.y - .33), max(b.x - .2, b.y - .018)); }
