@@ -1,3 +1,5 @@
+import { WORD_END } from "../text/words"
+
 // Spoken reference keyword dictionaries for primary Nemotron languages:
 // English, French, Spanish, German, Portuguese, Italian, Dutch, Norwegian
 
@@ -66,7 +68,7 @@ export const ORDINAL_BOOK_PREFIXES = Object.keys(BOOK_ORDINAL_PREFIX_MAP)
 export function normalizeBookName(rawBookName: string): string {
     const trimmed = rawBookName.trim()
     const sortedPrefixes = Object.keys(BOOK_ORDINAL_PREFIX_MAP).sort((a, b) => b.length - a.length)
-    const prefixRegex = new RegExp(`^(?:${sortedPrefixes.join("|")})\\b[\\s,.-]*`, "iu")
+    const prefixRegex = new RegExp(`^(?:${sortedPrefixes.join("|")})${WORD_END}[\\s,.-]*`, "iu")
 
     return trimmed.replace(prefixRegex, (match) => {
         const key = match

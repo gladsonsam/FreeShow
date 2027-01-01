@@ -13,7 +13,7 @@ import { completeLLM, fetchProviderModels } from "../ai/llm/llmProviders"
 import { setAiKey } from "../ai/setup/aiKeys"
 import { aiHandleLocalSetup, LocalModelManager } from "../ai/setup/LocalModelManager"
 import { isNativeWayland } from "../utils/gpu"
-import { aiGetModelStatus } from "../ai/setup/status"
+import { aiGetModelStatus, getSpeechSupport } from "../ai/setup/status"
 import { SpeechToText } from "../ai/stt/SpeechToTextManager"
 import { getAudioMetadata } from "../audio/audio"
 import { openNowPlaying, setPlayingState, unsetPlayingAudio } from "../audio/nowPlaying"
@@ -308,12 +308,13 @@ export const mainResponses: MainResponses = {
     // AI
     [Main.AI_GET_MODELS]: (data) => fetchProviderModels(data.providerId),
     [Main.AI_GET_BIN]: () => LocalModelManager.getDownloadedBinFiles(),
-    [Main.AI_LISTEN_START]: (data) => SpeechToText.listen(data.engine, data.engineOptions),
+    [Main.AI_LISTEN_START]: (data) => SpeechToText.listen(data.engine, data.engineOptions, data.beside),
     [Main.AI_LISTEN_STOP]: (data) => SpeechToText.stop(!!data?.discard),
     [Main.AI_FOLLOW_LYRICS]: (data) => SpeechToText.followLyrics(!!data.follow),
     [Main.AI_LISTEN_CLOSELY]: () => SpeechToText.listenClosely(),
     [Main.AI_AUDIO_DATA]: (data) => SpeechToText.pushAudio(data.buffer),
     [Main.AI_GET_STATUS]: (data) => aiGetModelStatus(data),
+    [Main.AI_SPEECH_SUPPORT]: () => getSpeechSupport(),
     [Main.AI_SETUP]: (data) => aiHandleLocalSetup(data),
     [Main.AI_SET_KEY]: (data) => setAiKey(data),
     [Main.AI_LLM_COMPLETE]: (data) => completeLLM(data)

@@ -15,6 +15,7 @@ export interface MatchResult {
     scriptureMatchType?: "content"
     scriptureTranslation?: string
     scriptureIsNewTranslation?: boolean
+    scripturePlace?: string // "43.3.16", when the reference is not in the language of the Bible on screen
 }
 
 export interface AiSuggestion {

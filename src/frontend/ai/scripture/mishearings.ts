@@ -107,6 +107,8 @@ export const COMMON_MISHEARINGS: Record<string, string> = {
     ephesiar: "ephesians",
     philippiar: "philippians",
     kolosiar: "colossians",
+    timotheos: "timothy",
+    timotheus: "timothy",
     thessalonikiar: "thessalonians",
     ebrayar: "hebrews",
     hebrayar: "hebrews",

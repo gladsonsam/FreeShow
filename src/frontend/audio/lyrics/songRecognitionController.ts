@@ -13,6 +13,7 @@ import type { LyricCandidate } from "./songRecognition"
 
 const SUGGESTION_MS = 25000
 const STALE_MS = 12000
+const READING_MS = 20000 // after a verse was heard
 const DEFAULT_LATENCY_MS = 5000
 const WINDOW_LATENCY_MS = 2000
 const CAPTURE_LATENCY_MS = 300 // microphone to recognizer, and back to the screen
@@ -22,6 +23,8 @@ interface Heard {
     text: string
     words?: HeardWord[]
     letters?: HeardLetters
+    sound?: boolean // in a language that is compared by its sound
+    isReading?: boolean
     startMs?: number
     endMs: number
     latencyMs: number
@@ -53,6 +56,10 @@ class SongRecognitionController {
     private following = false
     private pending: Heard | null = null // only the newest of each counts
     private pendingLetters: Heard | null = null
+    private pendingSound: Heard | null = null
+    private queryIsSound = false
+    private foundBySound = "" // the last song that was
+    private readingUntil = 0
     configure(enabled: boolean) {
         if (enabled === !!this.worker) return
         this.stop()
@@ -129,6 +136,17 @@ class SongRecognitionController {
         this.windowed = true
         this.listen(words.map((word) => word.text).join(" "), startMs, endMs, words)
     }
+    receiveSound({ text, endMs, latencyMs }: { text: string; endMs: number; latencyMs?: number }) {
+        if (!text || !this.worker || !this.canListen()) return
+        this.pendingSound = { text, sound: true, isReading: Date.now() < this.readingUntil, endMs, latencyMs: latencyMs || 0, at: Date.now() }
+        this.flush()
+    }
+    // Many songs are psalms. While one is read, its verses are wanted and not the song.
+    setReading() {
+        this.readingUntil = Date.now() + READING_MS
+        const song = get(songRecognition).candidates[0]
+        if (song && song.id === this.foundBySound) this.respond("expired", song.id)
+    }
     private listen(text: string, startMs: number | undefined, endMs: number, words?: HeardWord[]) {
         if (!this.worker || !this.canListen()) return
         const now = Date.now()
@@ -167,6 +185,7 @@ class SongRecognitionController {
         if (!advice.suggestion || Date.now() - this.queryAt > STALE_MS) return
         const { id } = advice.suggestion
         if (!get(shows)[id] || id === getActiveLyricsOutput(get(outputs))?.slide?.id) return
+        this.foundBySound = this.queryIsSound ? id : ""
         songRecognition.update((s) => ({ ...s, candidates: [advice.suggestion!] }))
         this.clearExpiry()
         this.expiry = setTimeout(() => this.respond("expired", id), SUGGESTION_MS)
@@ -271,13 +290,15 @@ class SongRecognitionController {
             this.worker.postMessage({ type: "index", documents, preferredIds, revision: this.revision })
             return
         }
-        const heard = this.pendingLetters || this.pending
+        const heard = this.pendingLetters || this.pendingSound || this.pending
         if (!this.ready || !heard || !this.canListen()) return
         const { at, ...segment } = heard
         if (heard === this.pendingLetters) this.pendingLetters = null
+        else if (heard === this.pendingSound) this.pendingSound = null
         else this.pending = null
         if (Date.now() - at >= STALE_MS) return this.flush()
         this.queryAt = at
+        this.queryIsSound = !!segment.sound
         this.queryEnd = segment.endMs
         this.busy = true
         this.worker.postMessage({ type: "query", ...segment, revision: this.revision, request: ++this.request })
@@ -295,6 +316,7 @@ class SongRecognitionController {
         this.worker?.postMessage({ type: "reset" })
         this.pending = null
         this.pendingLetters = null
+        this.pendingSound = null
         this.windowed = false
         this.request++
         this.clearCandidates()

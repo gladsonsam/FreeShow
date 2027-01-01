@@ -14,6 +14,7 @@ import type { TimecodeMode } from "../../electron/timecode/timecode"
 import type { PerformanceMetrics } from "../../electron/utils/performance"
 import type { AIProviderId, AiSetupOptions, EngineStatus } from "../ai/Ai"
 import type { SttEngineOptions } from "../ai/AiSettings"
+import type { SpeechSupport } from "../ai/speechModels"
 import type { ErrorLog, FileFolder, LessonsData, LyricSearchResult, MainFilePaths, Media, MediaCodecInfo, OS, SpotifyState, Subtitle } from "../Main"
 import type { Output } from "../Output"
 import type { Folders, Projects } from "../Projects"
@@ -212,6 +213,7 @@ export enum Main {
     AI_LISTEN_CLOSELY = "AI_LISTEN_CLOSELY",
     AI_AUDIO_DATA = "AI_AUDIO_DATA",
     AI_GET_STATUS = "AI_GET_STATUS",
+    AI_SPEECH_SUPPORT = "AI_SPEECH_SUPPORT",
     AI_SETUP = "AI_SETUP",
     AI_SET_KEY = "AI_SET_KEY",
     AI_LLM_COMPLETE = "AI_LLM_COMPLETE"
@@ -335,7 +337,11 @@ export interface MainSendPayloads {
     [Main.SET_RTMP_ENCODER]: { outputId: string; encoder: string }
     // AI
     [Main.AI_GET_MODELS]: { providerId: AIProviderId }
-    [Main.AI_LISTEN_START]: { engine: string; engineOptions: SttEngineOptions }
+    [Main.AI_LISTEN_START]: {
+        engine: string
+        engineOptions: SttEngineOptions
+        beside?: string
+    }
     [Main.AI_LISTEN_STOP]: { discard?: boolean } | undefined
     [Main.AI_FOLLOW_LYRICS]: { follow: boolean }
     [Main.AI_AUDIO_DATA]: { buffer: Uint8Array }
@@ -460,6 +466,7 @@ export interface MainReturnPayloads {
     [Main.AI_GET_BIN]: Promise<{ path: string; name: string; size: number }[]>
     [Main.AI_LISTEN_START]: Promise<{ started: boolean; error?: string }>
     [Main.AI_GET_STATUS]: Promise<{ [key: string]: EngineStatus }>
+    [Main.AI_SPEECH_SUPPORT]: Promise<SpeechSupport>
     [Main.AI_SETUP]: Promise<boolean>
     [Main.AI_SET_KEY]: Promise<boolean>
     [Main.AI_LLM_COMPLETE]: Promise<{ text: string; error?: string; code?: string; retryAfter?: number }>

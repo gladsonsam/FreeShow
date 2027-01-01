@@ -1,4 +1,5 @@
 import { getActiveLyricsOutput } from "../../audio/lyrics/activeOutput"
+import { songRecognitionController } from "../../audio/lyrics/songRecognitionController"
 import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { get, type Unsubscriber } from "svelte/store"
 import { uid } from "uid"
@@ -12,9 +13,10 @@ import { ai, aiSmartAction, aiSuggestions, categories, drawerTabsData, outputs, 
 import { logTrainingEvent } from "../../training/events"
 import { newToast } from "../../utils/common"
 import { getLLMManager } from "../llm/llmManager"
-import { BibleCacheManager, type BibleSearch } from "../scripture/BibleCacheManager"
+import { scriptOf } from "../text/sound"
+import { BibleCacheManager, type BibleSearch, type SoundQuote } from "../scripture/BibleCacheManager"
 import { detectBibleVersion } from "../scripture/BibleVersionDetector"
-import type { Reading } from "../scripture/BibleSearchDetector"
+import type { Passage, Reading } from "../scripture/BibleSearchDetector"
 import { isReferenceWithin } from "../scripture/references"
 import { sendMain } from "../../IPC/main"
 import { Main } from "../../../types/IPC/Main"
@@ -143,6 +145,7 @@ export class AiManager {
             this.shownPassage = { content: content || this.onScreen, at: Date.now() }
             if (this.onScreen) this.shownBefore = this.onScreen
             this.onScreen = content
+            for (const offered of this.offers.keys()) if (offered.split(":")[0] === content.split(":")[0]) this.offers.delete(offered)
             if (content) void this.suggestNextAskedFor()
         })
     }
@@ -207,6 +210,12 @@ export class AiManager {
         BibleCacheManager.preloadAllInBackground([...active, ...localScriptureIds.filter((id) => !active.includes(id))], (bible) => this.readyBibles.push(bible))
     }
 
+    /** What the local Bibles are written in, once all of them are ready. */
+    static getBibleScripts(): string[] | null {
+        if (!this.isPreloadStarted || this.readyBibles.length < this.getLocalScriptureIds().length) return null
+        return this.readyBibles.map(({ script }) => script)
+    }
+
     private static getLocalScriptureIds() {
         return keysToID(get(scriptures))
             .filter((a) => !a.api && !a.collection)
@@ -239,6 +248,8 @@ export class AiManager {
 
         // Collections have no verse data of their own. Search their local members
         // while keeping the selected collection for bilingual presentation.
+        const quote = await this.findBySound(bibles, textChunk, isCancelled)
+        if (quote) return this.isKnown(quote, bibles) ? null : quote
         const match = await this.findQuote(bibles, textChunk, isCancelled)
         if (!match || match.confidence >= this.CLEAR_QUOTE) return match
 
@@ -252,6 +263,98 @@ export class AiManager {
 
         return match
     }
+
+    /////
+
+    // Languages that are written in many ways, or without spaces, are compared by sound.
+    private static async findBySound(bibles: ActiveBible[], text: string, isCancelled?: () => boolean) {
+        const script = scriptOf(text)?.name
+        if (!script || script === "latin") return null
+        return this.findSoundQuote(bibles, this.getBiblesIn(script, text), text, isCancelled)
+    }
+
+    private static latestSaidId = 0
+    /** What a second model heard in the last seconds, in a language that the first does not know. */
+    static async said(text: string) {
+        if (!text || get(videoPlaybackPriority)) return
+        this.triggerBackgroundPreload()
+
+        const id = ++this.latestSaidId
+        const isCancelled = () => id !== this.latestSaidId || get(videoPlaybackPriority)
+        const bibles = await this.getActiveBibles()
+        const spoken = this.getBiblesIn(scriptOf(text)?.name, text)
+        if (isCancelled() || !bibles.length) return
+
+        const match = this.findSaidReference(bibles, spoken, text) || (this.isSongOnScreen() ? null : await this.findSoundQuote(bibles, spoken, text, isCancelled))
+        if (match && !this.isKnown(match, bibles)) this.newMatch(match)
+    }
+
+    private static MAX_SPOKEN_BIBLES = 2
+    private static knownWords = new Map<BibleSearch, number>()
+    // Scripts are shared by many languages: the Bible in the one that is spoken has most of its words.
+    private static getBiblesIn(script: string | undefined, text: string): BibleSearch[] {
+        const bibles = this.readyBibles.filter((bible) => bible.script === script)
+        if (bibles.length <= this.MAX_SPOKEN_BIBLES) return bibles
+        const known = (bible: BibleSearch) => this.knownWords.get(bible) || 0
+        for (const bible of bibles) this.knownWords.set(bible, known(bible) * 0.95 + bible.countKnownWords(text))
+        return bibles.sort((a, b) => known(b) - known(a)).slice(0, this.MAX_SPOKEN_BIBLES)
+    }
+
+    private static getPlace(reference: string): Passage | null {
+        for (const bible of this.readyBibles) {
+            const passage = bible.getPassage(reference)
+            if (passage) return passage
+        }
+        return null
+    }
+    // In the words of the Bible on screen.
+    private static getMatchAt(bibles: ActiveBible[], place: Passage, confidence: number): MatchResult | null {
+        for (const { id, bible } of bibles) {
+            const content = bible.getReference(place)
+            if (!content) continue
+            const verses = Array.from({ length: place.lastVerse - place.verse + 1 }, (_, i) => place.verse + i)
+            return {
+                type: "scripture",
+                content,
+                confidence,
+                scriptureTranslation: id,
+                scripturePlace: `${place.book}.${place.chapter}.${verses.join(",")}`
+            }
+        }
+        return null
+    }
+
+    private static findSaidReference(bibles: ActiveBible[], spoken: BibleSearch[], text: string): MatchResult | null {
+        const passage = this.getPlace(this.getPassage())
+        for (const bible of spoken) {
+            const found = bible.findSpokenReference(text, (passage && bible.getReference(passage)) || "")
+            const place = found && bible.getPassage(found.content)
+            const match = place && this.getMatchAt(bibles, place, found.confidence)
+            if (match && this.isNewlySpoken(match)) return match
+        }
+        return null
+    }
+
+    private static NEXT_VERSE_LETTERS = 30
+    private static VERSE_END_LETTERS = 6
+    private static async findSoundQuote(bibles: ActiveBible[], spoken: BibleSearch[], text: string, isCancelled?: () => boolean): Promise<MatchResult | null> {
+        const passage = this.getPlace(this.getPassage()) || undefined
+        const quotes = await Promise.all(spoken.map((bible) => bible.findSound(text, passage)))
+        if (isCancelled?.() || this.isSongOnScreen()) return null
+        const quote = quotes.filter((found): found is SoundQuote => !!found).sort((a, b) => b.score - a.score)[0]
+        if (!quote) return null
+        this.readAt = Date.now()
+        songRecognitionController.setReading()
+
+        const match = this.getMatchAt(bibles, quote, Math.min(95, Math.round(60 + quote.score / 2)))
+        const bible = bibles.find(({ id }) => id === match?.scriptureTranslation)?.bible
+        if (!match || !bible) return null
+        const isEnding = bible.isWithin(match.content, this.onScreen) && bible.isLastVerse(quote.lastVerse, this.onScreen) && !this.isAllAskedFor(bible) && quote.left <= (this.isReadingOn(bible) ? this.NEXT_VERSE_LETTERS : this.VERSE_END_LETTERS)
+        const next = isEnding && this.getMatchAt(bibles, { ...quote, verse: quote.lastVerse + 1, lastVerse: quote.lastVerse + 1 }, match.confidence)
+        return { ...(next || match), scriptureMatchType: "content" }
+    }
+
+    /////
 
     private static CLEAR_QUOTE = 80
     private static async findQuote(bibles: ActiveBible[], text: string, isCancelled?: () => boolean): Promise<MatchResult | null> {
@@ -295,7 +398,7 @@ export class AiManager {
         if (match.type === "empty" || !match.content) return
 
         if (match.type !== "scripture" && match.type !== "scripture_version") return // WIP only scripture is implemented
-        if (this.isStillSaid(match)) return
+        if (this.isStillSaid(match) || this.isPassedUp(match)) return
 
         let suggestionDraft: any = {
             id: uid(5),
@@ -356,6 +459,23 @@ export class AiManager {
         return isStillSaid && (match.confidence <= last.confidence || match.scriptureMatchType === "content")
     }
 
+    // A model that does not know the language writes the same few sentences, and they can sound like
+    // a verse. One that was offered and not wanted has to be asked for by its reference.
+    private static MAX_OFFERS = 2
+    private static OFFERED_AGAIN_MS = 2 * 60 * 1000 // later it is being read again
+    private static offers = new Map<string, { count: number; at: number }>()
+    private static isPassedUp({ content, scriptureMatchType }: MatchResult): boolean {
+        const now = Date.now()
+        const last = this.offers.get(content)
+        const count = last && now - last.at < this.OFFERED_AGAIN_MS ? last.count : 0
+        if (scriptureMatchType !== "content") {
+            this.offers.delete(content)
+            return false
+        }
+        this.offers.set(content, { count: count + 1, at: now })
+        return count >= this.MAX_OFFERS
+    }
+
     private static alreadySuggested(match: MatchResult): boolean {
         // get suggested, but remove any suggestions that have lower confidence than the current match
         const suggested = get(aiSuggestions)
@@ -401,7 +521,7 @@ export class AiManager {
         if (match.type === "scripture_version") {
             if (match.scriptureTranslation) setActiveScripture(match.scriptureTranslation)
         } else if (match.type === "scripture") {
-            startScripture({ reference: match.content })
+            startScripture({ reference: match.scripturePlace || match.content })
             this.outputUpdate()
         }
     }

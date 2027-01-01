@@ -5,6 +5,7 @@ import { LocalModelManager } from "../../setup/LocalModelManager"
 import { ensureOpenvino, isOpenvinoReady } from "../../setup/openvino"
 import { ensureSherpaRuntime, getSherpaWorkerEnv, isSherpaRuntimeReady } from "../../setup/sherpa-onnx"
 import { NemotronSetupManager } from "../../setup/models/nemotron"
+import { languageModel, languageModelSetup } from "../../setup/models/languageModels"
 import { LyricsFollowerSetupManager } from "../../setup/models/lyricsFollower"
 import { LyricsWhisperSetupManager } from "../../setup/models/lyricsWhisper"
 import { ParakeetSetupManager } from "../../setup/models/parakeet"
@@ -19,6 +20,8 @@ const ENGINES = {
     lyrics: { id: "lyrics-follower", setup: LyricsFollowerSetupManager },
     quick: { id: "quick-listening", setup: QuickListeningSetupManager }
 }
+
+export type Engine = keyof typeof ENGINES | `language:${string}` // or a model for some languages, by its id
 
 const WORKER_START_TIMEOUT = 30000
 const WORKER_FLUSH_TIMEOUT = 3000
@@ -54,7 +57,7 @@ export class NemotronTranscriber {
         onSegment: (segment: TranscriberSegment) => void,
         onError: (message: string) => void,
         onInterim?: (text: string) => void,
-        private engine: keyof typeof ENGINES = "nemotron",
+        private engine: Engine = "nemotron",
         private onWindow?: (window: HeardWindow) => void
     ) {
         this.options = options
@@ -64,10 +67,11 @@ export class NemotronTranscriber {
     }
 
     async start() {
-        this.modelDir = LocalModelManager.getModelDir(ENGINES[this.engine].id)
-        this.runtimeDir = LocalModelManager.getEngineDir(this.onGraphics ? "openvino" : "sherpa-onnx")
-        if (!(this.onGraphics ? isOpenvinoReady : isSherpaRuntimeReady)(this.runtimeDir)) {
-            await (this.onGraphics ? ensureOpenvino : ensureSherpaRuntime)(this.runtimeDir, ENGINES[this.engine].setup.getDownloadManager())
+        const { id, setup } = this.model
+        this.modelDir = LocalModelManager.getModelDir(id)
+        this.runtimeDir = LocalModelManager.getEngineDir(this.usesOpenvino ? "openvino" : "sherpa-onnx")
+        if (!(this.usesOpenvino ? isOpenvinoReady : isSherpaRuntimeReady)(this.runtimeDir)) {
+            await (this.usesOpenvino ? ensureOpenvino : ensureSherpaRuntime)(this.runtimeDir, setup.getDownloadManager())
         }
         if (this.stopped) return false
         if (await this.startWorker()) return true
@@ -119,8 +123,14 @@ export class NemotronTranscriber {
         return false
     }
 
-    private get onGraphics() {
-        return this.engine === "lyrics" || this.engine === "quick"
+    private get model() {
+        const known = ENGINES[this.engine as keyof typeof ENGINES]
+        if (known) return { ...known, language: undefined }
+        const id = this.engine.replace("language:", "")
+        return { id, setup: languageModelSetup(id)!, language: languageModel(id) }
+    }
+    private get usesOpenvino() {
+        return this.engine === "lyrics" || this.engine === "quick" || this.model.language?.runtime === "openvino"
     }
 
     // whether there is a song to follow
@@ -145,7 +155,10 @@ export class NemotronTranscriber {
         try {
             const { utilityProcess } = require("electron") as typeof import("electron")
             if (!utilityProcess?.fork) return false
-            child = utilityProcess.fork(path.join(__dirname, "./nemotronWorker.js"), [], { serviceName: "FreeShow AI transcription", env: this.onGraphics ? process.env : getSherpaWorkerEnv(this.runtimeDir) })
+            child = utilityProcess.fork(path.join(__dirname, "./nemotronWorker.js"), [], {
+                serviceName: "FreeShow AI transcription",
+                env: this.usesOpenvino ? process.env : getSherpaWorkerEnv(this.runtimeDir)
+            })
         } catch (err) {
             console.error("[nemotron] Could not spawn the decode process:", err)
             return false
@@ -167,7 +180,15 @@ export class NemotronTranscriber {
             if (!this.stopped) this.onError(`Nemotron transcription process exited unexpectedly (code ${code})`)
         })
 
-        this.post(child, { type: "start", engine: this.engine, language: this.options.language || "en", decodeLanguage: this.options.language, modelDir: this.modelDir, runtimeDir: this.runtimeDir })
+        this.post(child, {
+            type: "start",
+            engine: this.engine,
+            files: this.model.language?.files,
+            language: this.options.language || "en",
+            decodeLanguage: this.options.language,
+            modelDir: this.modelDir,
+            runtimeDir: this.runtimeDir
+        })
         if (this.following) this.post(child, { type: "follow", follow: true })
         if (this.easy) this.post(child, { type: "ease", easy: true })
 

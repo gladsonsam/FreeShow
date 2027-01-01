@@ -1,10 +1,12 @@
 import type { MatchResult } from "../../../types/ai/Ai"
+import { bookKey, escapePattern, LETTER, plainText, WORD_END, WORD_START } from "../text/words"
 import type { BibleCacheData, BibleReferenceData } from "./BibleCacheManager"
 import { tokenizeText } from "./buildBibleCache"
 import { normalizeMishearings, normalizeMisheardVerse } from "./mishearings"
 import { normalizeNumbers } from "./numbers"
 import { CHAPTER_PATTERN, normalizeBookName, RANGE_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
 import { normalizeReferences, normalizeVerseCues } from "./references"
+import { SpokenReferenceFinder } from "./spokenReference"
 
 const MAX_BONUS = 1.6 * 1.25 // exact phrase, in the verse on screen
 
@@ -19,6 +21,13 @@ const UNEXPECTED_WEIGHT = 14 // others in the chapter
 const EXPECTED_BONUS = 1.2 // of two that sound the same
 
 type Found = MatchResult & { end: number }
+/** The same in every Bible, whatever it calls its books. */
+export type Passage = {
+    book: number
+    chapter: number
+    verse: number
+    lastVerse: number
+}
 /** @property left words of the verse still to come */
 export type Reading = { verse: number; weight: number; left: number }
 
@@ -28,6 +37,8 @@ export class ReferenceDetector<T extends BibleReferenceData = BibleReferenceData
 
     /** @param passage the one shown or spoken of last, which "verse 4" belongs to */
     public findReference(transcript: string, passage = ""): MatchResult | null {
+        if (!this.spoken.isLatin) return this.findSpokenReference(transcript, passage)
+        transcript = plainText(transcript)
         const { bookNames } = this.cacheData
         const texts = [...new Set([normalizeMishearings(transcript), transcript])].map((text) => normalizeReferences(normalizeVerseCues(normalizeMisheardVerse(normalizeNumbers(text, bookNames)), bookNames), this.cacheData))
         for (const text of texts) {
@@ -39,11 +50,52 @@ export class ReferenceDetector<T extends BibleReferenceData = BibleReferenceData
         return null
     }
 
+    private finder: SpokenReferenceFinder | null = null
+    private get spoken() {
+        return (this.finder ||= new SpokenReferenceFinder(this.cacheData))
+    }
+    /** Without knowing the words of the language: a book and two numbers. */
+    public findSpokenReference(transcript: string, passage = ""): MatchResult | null {
+        const current = this.findPassage(passage)?.chapter
+        const found = this.spoken.find(transcript, current && { book: current.bookName, chapter: current.chapterNumber })
+        const chapter = found && this.cacheData.referenceIndex.get(`${found.book} ${found.chapter}`)
+        if (!found || !chapter) return null
+        const range = found.lastVerse ? `-${found.lastVerse}` : ""
+        return {
+            type: "scripture",
+            content: `${chapter.bookName} ${found.chapter}:${found.verse || 1}${range}`,
+            confidence: found.verse ? 90 : 75
+        }
+    }
+
+    public getPassage(reference: string): Passage | null {
+        const passage = this.findPassage(reference)
+        const book = passage?.chapter.bookNumber
+        return passage && book
+            ? {
+                  book,
+                  chapter: passage.chapter.chapterNumber,
+                  verse: passage.first,
+                  lastVerse: passage.last
+              }
+            : null
+    }
+    public countKnownWords(text: string): number {
+        return tokenizeText(text).filter((word) => this.cacheData.vocabToIdMap.has(word)).length
+    }
+    private chapters: Map<string, { bookName: string; verseCount: number }> | null = null
+    public getReference({ book, chapter, verse, lastVerse }: Passage): string | null {
+        this.chapters ||= new Map([...this.cacheData.referenceIndex.values()].map((data) => [`${data.bookNumber} ${data.chapterNumber}`, data]))
+        const data = this.chapters.get(`${book} ${chapter}`)
+        if (!data || verse > data.verseCount) return null
+        return `${data.bookName} ${chapter}:${verse}${lastVerse > verse ? `-${Math.min(lastVerse, data.verseCount)}` : ""}`
+    }
+
     /** Whether a reference is being said, so that the rest of it is worth waiting for. */
     public isReferenceBegun(transcript: string): boolean {
-        this.begun ||= new RegExp(`(?<!\\p{L})(?:${this.cacheData.bookNames.map((name) => name.toLowerCase().replace(/^\d+\s+/, "")).join("|")}|${CHAPTER_PATTERN}|${VERSE_PATTERN})(?!\\p{L})[^\\p{L}]*(?:[\\p{L}\\d]+[^\\p{L}\\d]*){0,4}$`, "iu")
+        this.begun ||= new RegExp(`${WORD_START}(?:${this.cacheData.bookNames.map((name) => escapePattern(bookKey(name).replace(/^\d+\s+/, ""))).join("|")}|${CHAPTER_PATTERN}|${VERSE_PATTERN})(?!${LETTER})[^\\p{L}]*(?:[\\p{L}\\p{M}\\d]+[^\\p{L}\\p{M}\\d]*){0,4}$`, "iu")
         const lastWords = transcript.split(/\s+/).slice(-8).join(" ")
-        return this.begun.test(normalizeReferences(lastWords.toLowerCase(), this.cacheData))
+        return this.begun.test(normalizeReferences(plainText(lastWords), this.cacheData))
     }
     private begun: RegExp | null = null
 
@@ -69,10 +121,16 @@ export class ReferenceDetector<T extends BibleReferenceData = BibleReferenceData
         return passage
     }
     private readPassage(reference: string) {
-        const match = this.findReferenceMatch(normalizeReferences(reference.toLowerCase(), this.cacheData))
+        const match = this.findReferenceMatch(this.spoken.isLatin ? normalizeReferences(plainText(reference), this.cacheData) : bookKey(reference))
         const parsed = match && this.parseReference(match.content)
-        const chapter = parsed && this.cacheData.referenceIndex.get(`${parsed.book.toLowerCase()} ${parsed.chapter}`)
-        return chapter ? { chapter, first: Number(match.content.match(/:(\d+)/)![1]), last: parsed.verse } : null
+        const chapter = parsed && this.cacheData.referenceIndex.get(`${bookKey(parsed.book)} ${parsed.chapter}`)
+        return chapter
+            ? {
+                  chapter,
+                  first: Number(match.content.match(/:(\d+)/)![1]),
+                  last: parsed.verse
+              }
+            : null
     }
 
     /** The verse of the passage's chapter that is being read out. */
@@ -169,7 +227,7 @@ export class ReferenceDetector<T extends BibleReferenceData = BibleReferenceData
             const startVerseNum = refMatch[3] ? parseInt(refMatch[3], 10) : undefined
             const endVerseNum = refMatch[4] ? parseInt(refMatch[4], 10) : undefined
 
-            const refKey = `${matchedBookName.toLowerCase()} ${chapterNum}`
+            const refKey = `${bookKey(matchedBookName)} ${chapterNum}`
             const chapterData = this.cacheData.referenceIndex.get(refKey)
             if (!chapterData) continue
 
@@ -202,7 +260,7 @@ export class ReferenceDetector<T extends BibleReferenceData = BibleReferenceData
     }
 
     public findStandaloneVerseMatch(cleanInput: string, currentlyOutputted?: string | null): Found | null {
-        const verseRegex = new RegExp(`\\b(?:${VERSE_PATTERN})\\s*(\\d+)(?:\\s*(?:[-–—]|${RANGE_PATTERN})\\s*(\\d+))?\\b`, "giu")
+        const verseRegex = new RegExp(`${WORD_START}(?:${VERSE_PATTERN})\\s*(\\d+)(?:\\s*(?:[-–—]|${RANGE_PATTERN})\\s*(\\d+))?${WORD_END}`, "giu")
         const matches = Array.from(cleanInput.matchAll(verseRegex))
         if (matches.length === 0) return null
 
@@ -223,7 +281,7 @@ export class ReferenceDetector<T extends BibleReferenceData = BibleReferenceData
 
             // "chapter 5, verse 2", of the same book
             const saidChapter = priorText.match(new RegExp(`(?:${CHAPTER_PATTERN})\\s*(\\d+)[\\s,.]*$`, "iu"))?.[1]
-            const chapterData = saidChapter ? this.cacheData.referenceIndex.get(`${current.chapter.bookName.toLowerCase()} ${saidChapter}`) : current.chapter
+            const chapterData = saidChapter ? this.cacheData.referenceIndex.get(`${bookKey(current.chapter.bookName)} ${saidChapter}`) : current.chapter
             if (!chapterData) continue
             if (startVerseNum < 1 || startVerseNum > chapterData.verseCount) continue
 
@@ -247,7 +305,7 @@ export class ReferenceDetector<T extends BibleReferenceData = BibleReferenceData
 
     protected parseReference(refStr: string): { book: string; chapter: number; verse: number } | null {
         if (!refStr) return null
-        const match = refStr.match(/^((?:[1-3]\s+)?[\p{L}\s]+)\s+(\d+):(\d+)(?:-(\d+))?$/u)
+        const match = refStr.match(/^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$/u)
         if (!match) return null
         return {
             book: match[1].trim(),
@@ -332,7 +390,7 @@ export class BibleSearchDetector extends ReferenceDetector<BibleCacheData> {
 
         for (let dist = 1; dist <= maxLookahead; dist++) {
             const nextVerseNum = currentVerse + 1
-            const refKey = `${currentBook.toLowerCase()} ${currentChap}`
+            const refKey = `${bookKey(currentBook)} ${currentChap}`
             const chapterData = this.cacheData.referenceIndex.get(refKey)
 
             if (chapterData && nextVerseNum <= chapterData.verseCount) {
@@ -340,7 +398,7 @@ export class BibleSearchDetector extends ReferenceDetector<BibleCacheData> {
                 upcoming.set(verseId, dist)
                 currentVerse = nextVerseNum
             } else {
-                const nextChapKey = `${currentBook.toLowerCase()} ${currentChap + 1}`
+                const nextChapKey = `${bookKey(currentBook)} ${currentChap + 1}`
                 const nextChapData = this.cacheData.referenceIndex.get(nextChapKey)
                 if (nextChapData && nextChapData.verseCount >= 1) {
                     const verseId = nextChapData.startVerseId

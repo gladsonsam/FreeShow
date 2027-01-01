@@ -2,13 +2,14 @@ import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { heardText } from "../../audio/lyrics/heardWords"
 import { songRecognitionController } from "../../audio/lyrics/songRecognitionController"
 import { get } from "svelte/store"
-import { ai, sttTranscript } from "../../stores"
+import { ai, sttBeside, sttTranscript } from "../../stores"
 import { newToast } from "../../utils/common"
 import { AiManager } from "../manager/AiManager"
 
 type TranscriptPart = {
     text: string
     interim?: boolean
+    beside?: boolean // from a second model, for another language
 
     startMs?: number
     endMs?: number
@@ -35,8 +36,29 @@ export class Transcript {
         if (get(ai).enabled && !get(videoPlaybackPriority)) songRecognitionController.receiveWindow(window)
     }
 
+    /** The last seconds in a language that is compared by sound rather than by its words. */
+    static said({ text, endMs, latencyMs }: { text: string; endMs: number; latencyMs?: number }) {
+        if (!get(ai).enabled || get(videoPlaybackPriority)) return
+        text = heardText(text)
+        songRecognitionController.receiveSound({ text, endMs, latencyMs })
+        void AiManager.said(text)
+    }
+
+    private static pushBeside({ text, interim }: TranscriptPart) {
+        sttBeside.update((heard) =>
+            interim
+                ? { ...heard, unprocessed: text }
+                : {
+                      ...heard,
+                      finalized: `${heard.finalized} ${text}`.trim().slice(-this.MAX_TRANSCRIPT_CHARS),
+                      unprocessed: ""
+                  }
+        )
+    }
+
     static push(part: TranscriptPart) {
         if (!get(ai).enabled || get(videoPlaybackPriority)) return
+        if (part.beside) return this.pushBeside(part)
 
         songRecognitionController.receive(part)
 
@@ -83,8 +105,7 @@ export class Transcript {
         this.lastSentWords = get(sttTranscript).finalized.trim().split(/\s+/).filter(Boolean).slice(-this.MAX_CHUNK_WORDS)
     }
 
-    static copy() {
-        const text = get(sttTranscript).finalized
+    static copy(text: string) {
         if (!text) return
 
         navigator.clipboard.writeText(text)

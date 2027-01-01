@@ -228,6 +228,8 @@ export const aiLlmStatus: Writable<AiFeatureStatus> = writable({ state: "stopped
 export const aiSuggestions: Writable<AiSuggestion[]> = writable([])
 export const aiSmartAction: Writable<AiSuggestion | null> = writable(null)
 export const sttTranscript: Writable<{ finalized: string; unprocessed: string }> = writable({ finalized: "", unprocessed: "" })
+// what a second speech model hears, in a language that the first does not know
+export const sttBeside: Writable<{ model: string; finalized: string; unprocessed: string; error?: string }> = writable({ model: "", finalized: "", unprocessed: "" })
 export const sttTempDisabled: Writable<boolean> = writable(false)
 
 // ----- SAVED VARIABLES -----

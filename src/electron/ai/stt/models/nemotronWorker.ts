@@ -1,6 +1,7 @@
 import { constants, setPriority } from "node:os"
 import { LyricsDriver } from "./LyricsDriver"
 import { ParakeetDriver } from "./ParakeetDriver"
+import { loadLanguageModel } from "./languageRecognizer"
 import { QuickDriver } from "./QuickDriver"
 import { WhisperLyricsDriver } from "./WhisperLyricsDriver"
 import type { TranscriptionDriver } from "../sttHelper"
@@ -36,7 +37,13 @@ if (parentPort) {
                     onWindow: (window: import("../sttHelper").HeardWindow) => post({ type: "window", window }),
                     onError: (message: string) => post({ type: "error", message })
                 }
-                driver = data.engine === "lyrics" ? new LyricsDriver(options) : data.engine === "quick" ? new QuickDriver(options) : data.engine === "parakeet" ? new ParakeetDriver(options) : data.engine === "whisper" ? new WhisperLyricsDriver(options) : new NemotronDriver(options)
+                const { files } = data
+                const listening = files && {
+                    seconds: 8,
+                    language: data.language,
+                    recognizer: () => loadLanguageModel(data.modelDir!, data.runtimeDir, files)
+                }
+                driver = listening ? new QuickDriver({ ...options, listening }) : data.engine === "lyrics" ? new LyricsDriver(options) : data.engine === "quick" ? new QuickDriver(options) : data.engine === "parakeet" ? new ParakeetDriver(options) : data.engine === "whisper" ? new WhisperLyricsDriver(options) : new NemotronDriver(options)
                 await driver.start()
                 post({ type: "ready" })
             } else if (data.type === "follow") {

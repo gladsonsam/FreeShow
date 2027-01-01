@@ -211,6 +211,11 @@ describe("spoken references", () => {
         expect(await find("the Psalms to us are for every one", "Romans 2:1")).toBeUndefined()
         expect(await find("three of them came for the two", "Romans 2:1")).toBeUndefined()
     })
+    it("knows a book by its possessive", async () => {
+        expect(await find("I mean Isaiah's chapter 2")).toBe("Isaiah 2:1")
+        expect(await find("in Luke’s, chapter 4 verse 3")).toBe("Luke 4:3")
+        expect(await find("Luke's 3 brothers")).toBeUndefined()
+    })
     it("uses the verse that was said last", async () => {
         expect(await find("Romans 12 verse 2, and then verse 9")).toBe("Romans 12:9")
         expect(await find("verse 9", "Romans 12:2-4")).toBe("Romans 12:9")

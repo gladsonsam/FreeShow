@@ -4,6 +4,7 @@ import { keysToID } from "../../components/helpers/array"
 import { drawerTabsData, scriptures } from "../../stores"
 import { getShortBibleName } from "../../components/drawer/bible/scripture"
 import { similarity } from "../../converters/txt"
+import { escapePattern, plainText, wholeWord } from "../text/words"
 
 interface Candidate {
     id: string
@@ -33,8 +34,8 @@ export async function detectBibleVersion(textChunk: string, isCancelled?: () => 
 
         // Check exact regex first, then fall back to fuzzy matching
         const aliasWords = candidate.alias.split(/\s+/).filter(Boolean)
-        const pattern = aliasWords.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*")
-        const isMatch = new RegExp(`\\b${pattern}\\b`, "i").test(textChunk) || isFuzzyMatch(normalizedChunk, candidate.normalized)
+        const pattern = aliasWords.map(escapePattern).join("\\s*")
+        const isMatch = new RegExp(wholeWord(pattern), "iu").test(textChunk) || isFuzzyMatch(normalizedChunk, candidate.normalized)
 
         if (isMatch) {
             if (candidate.id === activeBibleId) return null
@@ -57,7 +58,7 @@ export async function detectBibleVersion(textChunk: string, isCancelled?: () => 
 
 /// HELPERS ///
 
-const normalizeAlphaNum = (str: string) => str.toLowerCase().replace(/[^a-z0-9]/g, "")
+const normalizeAlphaNum = (str: string) => plainText(str).replace(/[^\p{L}\p{M}\p{N}]/gu, "")
 
 const splitCompound = (str: string): string =>
     str

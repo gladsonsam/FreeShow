@@ -3,24 +3,45 @@ import { randomUUID } from "node:crypto"
 import type { SttEngineOptions } from "../../../types/ai/AiSettings"
 import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
+import { speechModel } from "../../../types/ai/speechModels"
 import { LocalModelManager } from "../setup/LocalModelManager"
-import { NemotronTranscriber } from "./models/NemotronTranscriber"
+import { languageModel } from "../setup/models/languageModels"
+import { NemotronTranscriber, type Engine } from "./models/NemotronTranscriber"
 import { plainWord, type HeardWindow, type HeardWord, type TranscriberSegment } from "./sttHelper"
 
 type SttEngine = NemotronTranscriber
 type SegmentListener = (segment: TranscriberSegment) => void
 
 // engine id in the settings -> decoder, and the name written to service recordings
-const ENGINES: Record<string, { driver: "nemotron" | "whisper" | "parakeet"; model: string }> = {
+const ENGINES: Record<string, { driver: Engine; model: string }> = {
     nemotron: { driver: "nemotron", model: "Nemotron" },
     "lyrics-whisper": { driver: "whisper", model: "Whisper medium int8" },
     parakeet: { driver: "parakeet", model: "Parakeet TDT 0.6b v2 int8" }
 }
 
-type Helper = "lyrics" | "quick"
+const engineOf = (id: string): { driver: Engine; model: string } | undefined =>
+    ENGINES[id] ||
+    (languageModel(id) && {
+        driver: `language:${id}`,
+        model: speechModel(id)?.name || id
+    })
+// A model that hears one language is not told which, and says so itself.
+const languageOf = (id: string, language?: string) => language || (speechModel(id)?.languages.length === 1 ? speechModel(id)!.languages[0] : undefined)
+
+// "beside" hears a language the engine does not know; which model that is depends on the language.
+type Helper = "lyrics" | "quick" | "beside"
 const HELPERS = {
-    lyrics: { model: "lyrics-follower", event: "lyrics_follower", name: "w2v-BERT 2.0 lyrics" },
-    quick: { model: "quick-listening", event: "quick_listening", name: "Parakeet TDT 0.6b v2 fp16" }
+    lyrics: {
+        model: "lyrics-follower",
+        event: "lyrics_follower",
+        name: "w2v-BERT 2.0 lyrics"
+    },
+    quick: {
+        model: "quick-listening",
+        event: "quick_listening",
+        name: "Parakeet TDT 0.6b v2 fp16"
+    },
+    beside: { model: "", event: "beside", name: "" }
 }
 
 // Quick listening hears speech for a fraction of the processor time. Once it has listened for long
@@ -51,7 +72,9 @@ export class SpeechToText {
     private static easy = false
     private static segmentListeners = new Set<SegmentListener>()
 
-    static async listen(engine: string, options: SttEngineOptions): Promise<{ started: boolean; error?: string }> {
+    /** @param beside another model, for a language the engine does not know */
+    static async listen(engine: string, options: SttEngineOptions, beside = ""): Promise<{ started: boolean; error?: string }> {
+        options = { ...options, language: languageOf(engine, options.language) }
         await this.stopInternal(false)
         const token = ++this.sessionToken
 
@@ -67,8 +90,19 @@ export class SpeechToText {
         this.trainingSession = randomUUID()
         this.trainingSamples = 0
         this.trainingAnchorAt = 0
-        this.trainingInfo = { engine, language: options.language || "en", model: options.model || ENGINES[engine].model }
-        TrainingCapture.event("transcription_session_start", { transcriptionSessionId: this.trainingSession, engine, language: options.language || "en", model: options.model || ENGINES[engine].model, annotationStatus: "machine generated, unverified", segmentTiming: "decoder segment/window, not verified word timing" })
+        this.trainingInfo = {
+            engine,
+            language: options.language || "en",
+            model: options.model || engineOf(engine)!.model
+        }
+        TrainingCapture.event("transcription_session_start", {
+            transcriptionSessionId: this.trainingSession,
+            engine,
+            language: options.language || "en",
+            model: options.model || engineOf(engine)!.model,
+            annotationStatus: "machine generated, unverified",
+            segmentTiming: "decoder segment/window, not verified word timing"
+        })
 
         try {
             await this.transcriberEngine.start()
@@ -83,8 +117,10 @@ export class SpeechToText {
         sendToMain(ToMain.AI_STATUS, { state: "listening" })
         if (engine === "parakeet") {
             // one at a time: both prepare the graphics
-            void this.startHelper("quick", token).then(() => this.startHelper("lyrics", token))
-        }
+            void this.startHelper("quick", token)
+                .then(() => this.startHelper("lyrics", token))
+                .then(() => this.startHelper("beside", token, beside))
+        } else void this.startHelper("beside", token, beside)
         return { started: true }
     }
 
@@ -107,14 +143,22 @@ export class SpeechToText {
     }
 
     // Extra help: without it, or if it fails, everything else keeps working.
-    private static async startHelper(kind: Helper, token: number) {
-        const { model, event } = HELPERS[kind]
-        const { ready } = await LocalModelManager.getStatus(model)
-        if (!ready || token !== this.sessionToken) return
+    private static async startHelper(kind: Helper, token: number, model = HELPERS[kind].model) {
+        if (!model) return
+        const { event } = HELPERS[kind]
+        const language = languageOf(model)
+        const report = (state: "listening" | "error", message?: string) => kind === "beside" && sendToMain(ToMain.AI_BESIDE_STATUS, { model, state, message })
+        const { ready, error } = await LocalModelManager.getStatus(model)
+        if (token !== this.sessionToken) return
+        if (!ready) return void report("error", error)
 
         const failed = (message: string) => {
             console.error(`${model} stopped:`, message)
-            TrainingCapture.event(`${event}_error`, { message: sanitizeError(message) })
+            TrainingCapture.event(`${event}_error`, {
+                model,
+                message: sanitizeError(message)
+            })
+            if (token === this.sessionToken) report("error", sanitizeError(message))
             if (this.helpers[kind]?.transcriber === transcriber) {
                 delete this.helpers[kind]
                 if (kind === "quick") this.takenOver = false
@@ -133,10 +177,41 @@ export class SpeechToText {
                     endMs,
                     window.latencyMs
                 )
-            TrainingCapture.event("lyrics_heard", { endMs, latencyMs: window.latencyMs })
+            if (kind === "beside") return this.onSaid(window, language, startMs)
+            TrainingCapture.event("lyrics_heard", {
+                endMs,
+                latencyMs: window.latencyMs
+            })
             this.onWindow({ ...window, startMs: window.startMs + startMs, endMs })
         }
-        const transcriber = new NemotronTranscriber({}, () => {}, failed, undefined, kind, onWindow)
+        const onSegment = (segment: TranscriberSegment) => {
+            const startMs = this.helpers[kind]?.startMs
+            if (kind !== "beside" || startMs === undefined || startMs === null) return
+            const final = {
+                ...segment,
+                startMs: segment.startMs + startMs,
+                endMs: segment.endMs + startMs
+            }
+            TrainingCapture.event("beside_segment", {
+                transcriptionSessionId: this.trainingSession,
+                model,
+                ...final,
+                annotationStatus: "machine generated, unverified"
+            })
+            sendToMain(ToMain.AI_TRANSCRIPT, { ...final, beside: true })
+        }
+        const onInterim =
+            kind === "beside"
+                ? (text: string) =>
+                      sendToMain(ToMain.AI_TRANSCRIPT, {
+                          text,
+                          interim: true,
+                          language,
+                          beside: true
+                      })
+                : undefined
+        const driver: Engine = kind === "beside" ? `language:${model}` : kind
+        const transcriber = new NemotronTranscriber({ language }, onSegment, failed, onInterim, driver, onWindow)
         try {
             await transcriber.start()
         } catch (err) {
@@ -147,7 +222,11 @@ export class SpeechToText {
         this.helpers[kind] = { transcriber, startMs: null }
         this.easeOff()
         transcriber.follow(this.following)
-        TrainingCapture.event(`${event}_start`, { transcriptionSessionId: this.trainingSession })
+        TrainingCapture.event(`${event}_start`, {
+            transcriptionSessionId: this.trainingSession,
+            model
+        })
+        report("listening")
     }
 
     static stop(discard = false) {
@@ -208,13 +287,16 @@ export class SpeechToText {
     }
 
     private static async createEngine(engine: string, options: SttEngineOptions): Promise<{ transcriber: SttEngine } | { error: string }> {
-        if (ENGINES[engine]) {
+        const known = engineOf(engine)
+        if (known) {
             const status = await LocalModelManager.getStatus(engine)
             if (!status.ready) return { error: status.error || "Nemotron could not be initialized" }
             const onSegment = (segment: TranscriberSegment) => {
                 if (!this.takenOver && !(segment.endMs <= this.quickSettledMs)) this.onSegment(segment)
             }
-            return { transcriber: new NemotronTranscriber({ ...options }, onSegment, this.onError, this.onInterim, ENGINES[engine].driver, this.onWindow) }
+            return {
+                transcriber: new NemotronTranscriber({ ...options }, onSegment, this.onError, this.onInterim, known.driver, languageModel(engine) ? (window) => this.onLanguageWindow(window, options.language) : this.onWindow)
+            }
         }
 
         console.error(`Unknown STT engine: ${engine}`)
@@ -262,6 +344,28 @@ export class SpeechToText {
         const text = this.unsettledWords()
         sendToMain(ToMain.AI_TRANSCRIPT, { text, interim: true })
         return text
+    }
+
+    // Languages are written and spoken in more ways than words can be compared for, so what was said
+    // in the last seconds is also looked up by its sound.
+    private static SAID_MS = 8000
+    private static onSaid(window: HeardWindow, language: string | undefined, offsetMs = 0) {
+        const text = window.words
+            .filter(({ atMs }) => atMs > window.endMs - this.SAID_MS)
+            .map((word) => word.text)
+            .join(" ")
+        const said = {
+            text,
+            language,
+            endMs: window.endMs + offsetMs,
+            latencyMs: window.latencyMs
+        }
+        TrainingCapture.event("beside_heard", said)
+        sendToMain(ToMain.AI_SAID, said)
+    }
+    private static onLanguageWindow(window: HeardWindow, language?: string) {
+        this.onWindow(window)
+        this.onSaid(window, language)
     }
 
     private static onWindow = (window: HeardWindow) => {

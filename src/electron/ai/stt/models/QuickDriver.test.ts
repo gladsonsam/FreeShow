@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from "vitest"
 import { QuickDriver } from "./QuickDriver"
 
 // Hears one word per second of sound, named after the second it was said in.
-function setup() {
+function setup(listening?: { seconds: number; language: string }, tookMs = 0) {
     const recognize = vi.fn(async (samples: Float32Array) => {
         const tokens: string[] = []
         const timestamps: number[] = []
+        if (tookMs) await new Promise((resolve) => setTimeout(resolve, tookMs))
         for (let i = 0; i < samples.length; i += 1600) {
             const said = Math.round(Math.abs(samples[i]) * 1000)
             if (!said || tokens[tokens.length - 1] === ` w${said}`) continue
@@ -15,7 +16,9 @@ function setup() {
         return { tokens, timestamps }
     })
     const onWindow = vi.fn()
-    const driver = new QuickDriver({ modelDir: "", recognizer: { recognize }, onWindow, onSegment: () => {}, onError: () => {} })
+    const onSegment = vi.fn()
+    const onError = vi.fn()
+    const driver = new QuickDriver({ modelDir: "", recognizer: { recognize }, onWindow, onSegment, onError, ...(listening && { listening: { ...listening, recognizer: async () => ({ recognize }) } }) })
     const push = async (tenths: number, said: number) => {
         for (let i = 0; i < tenths; i++) {
             driver.pushAudio(new Uint8Array(new Int16Array(1600).fill(Math.round((said / 1000) * 32768)).buffer))
@@ -23,7 +26,7 @@ function setup() {
         }
     }
     const heard = () => onWindow.mock.lastCall![0].words.map(({ text }: { text: string }) => text)
-    return { driver, push, recognize, onWindow, heard }
+    return { driver, push, recognize, onWindow, onSegment, onError, heard }
 }
 
 describe("hearing speech as it is said", () => {
@@ -83,5 +86,23 @@ describe("hearing speech as it is said", () => {
         await driver.start()
         for (let word = 101; word <= 112; word++) await push(10, word)
         expect(heard()).toEqual(Array.from({ length: 12 }, (_, i) => `w${101 + i}`))
+    })
+    it("writes what a second model hears, every word once", async () => {
+        const { driver, push, onSegment } = setup({ seconds: 8, language: "ml" })
+        await driver.start()
+        for (let word = 101; word <= 130; word++) await push(10, word)
+        await push(50, 0)
+        await driver.stop()
+        const text = onSegment.mock.calls.map(([segment]) => segment.text).join(" ")
+        expect(text).toBe(Array.from({ length: 30 }, (_, i) => `w${101 + i}`).join(" "))
+        expect(onSegment.mock.calls.every(([{ language }]) => language === "ml")).toBe(true)
+    })
+    it("rests between listens when a second model is not quick", async () => {
+        const { driver, push, recognize, onError } = setup({ seconds: 8, language: "ml" }, 300)
+        await driver.start()
+        await push(60, 100)
+        // three times as long as it takes, rather than twice a second
+        expect(recognize.mock.calls.length).toBeLessThanOrEqual(7)
+        expect(onError).not.toHaveBeenCalled()
     })
 })

@@ -95,6 +95,54 @@ describe("song advisor", () => {
     })
 })
 
+describe("songs in a language that is compared by its sound", () => {
+    // as it was sung, and as the recognizer wrote it on 27 December 2026
+    const song = "ദൈവകൃപയിൽ ഞാൻ ആശ്രയിച്ച് അവൻ വഴികളെ ഞാൻ അറിഞ്ഞ് അനുഗമിച്ചിടും അവനുടെ ചുവടുകളെ ഇഹലോകമോ തരികില്ലൊരു സുഖവും മനഃശാന്തിയതും എന്റെ യേശുവിന്റെ തിരുസന്നിധിയിൽ എന്നും ആനന്ദം ഉണ്ടെനിക്ക്"
+    const HEARD = ["ഇഹോ ലോകമോ തരികിലൊരു സുഖവും മനഃശാന്തിയും", "മനഃശാന്തിയും എന്റെ യേശുവിന്റെ തിരു സന്നിധിയിൽ എന്നും", "എന്റെ യേശുവിന്റെ തിരു സന്നിധിയിൽ എന്നും ആനന്ദം ഉണ്ടെനിക്ക്"]
+    const songs = [...library, { id: "grace", title: "Daivakrupayil", text: song }]
+    const hear = (advisor: SongAdvisor, from = 0) => HEARD.flatMap((text, i) => advisor.receiveSound({ text, endMs: from + i * 5000 })?.suggestion?.id || [])
+
+    it("offers it once more than a phrase of it is heard, and only once", () => {
+        const advisor = new SongAdvisor(songs)
+        expect(advisor.receiveSound({ text: HEARD[0], endMs: 0 })?.reason).toBe("unconfirmed")
+        expect(advisor.receiveSound({ text: HEARD[1], endMs: 2000 })?.suggestion).toBeNull()
+        expect(advisor.receiveSound({ text: HEARD[2], endMs: 10000 })?.suggestion?.id).toBe("grace")
+        expect(hear(advisor, 20000)).toEqual([])
+    })
+    it("waits while a passage is read that the song was made from", () => {
+        const advisor = new SongAdvisor(songs)
+        HEARD.forEach((text, i) => expect(advisor.receiveSound({ text, endMs: i * 9000, isReading: true })?.suggestion).toBeNull())
+        expect(advisor.receiveSound({ text: HEARD[2], endMs: 27000 })?.suggestion?.id).toBe("grace")
+    })
+    it("adds up a slow song, of which only a few letters are heard at a time", () => {
+        // as it was sung, and as the recognizer wrote it on 11 December 2026
+        const slow = "സാധുവെന്നെ കൈവിടാതെ നാഥനെന്നും നടത്തിടുന്നു അന്ത്യത്തോളം ചിറകടിയിൽ അവൻ കാത്തിടും ധരയിൽ ആപത്തിലും രോഗത്തിലും അവനാണെനിക്കഭയം"
+        const sung = ["സാധൂയനെ കൈവിടാതെ നാടൻ", "നാടൻ നാടത്തേടുന്നു", "അന്ത്യത്തോളം ചീര ഗാടിയിൽ", "ആവൻ കാത്തിടും താരയെ", "അന്ത്യത്തോളം ചീര ഗാടിയിൽ ആവൻ കാത്തിടും താരൻ"]
+        const advisor = new SongAdvisor([...songs, { id: "slow", title: "Sadhuvenne", text: slow }])
+        expect(sung.flatMap((text, i) => advisor.receiveSound({ text, endMs: i * 9000 })?.suggestion?.id || [])).toEqual(["slow"])
+    })
+    it("stays quiet about the song on screen and about other talk", () => {
+        const advisor = new SongAdvisor(songs)
+        advisor.setLive(live("grace", [song]))
+        expect(hear(advisor)).toEqual([])
+        expect(new SongAdvisor(songs).receiveSound({ text: "ഇന്നത്തെ യോഗത്തിനു ശേഷം എല്ലാവർക്കും ഭക്ഷണം ഉണ്ടായിരിക്കും", endMs: 0 })).toBeNull()
+    })
+    it("knows songs that were added or changed since the library was read", () => {
+        const before = new SongAdvisor(library)
+        before.receiveSound({ text: HEARD[0], endMs: 0 })
+        expect(hear(new SongAdvisor(songs, [], before))).toEqual(["grace"])
+        const changed = new SongAdvisor(songs)
+        changed.receiveSound({ text: HEARD[0], endMs: 0 })
+        expect(hear(new SongAdvisor([...library, { id: "grace", title: "", text: "മറ്റൊരു പാട്ട് ".repeat(9) }], [], changed))).toEqual([])
+    })
+    it("does not take the other recognizer's clock, a little behind, for a restart", () => {
+        const advisor = new SongAdvisor(songs)
+        advisor.receiveSound({ text: HEARD[0], endMs: 103000 })
+        advisor.receive({ text: "some other words here", endMs: 101000 })
+        expect(advisor.receiveSound({ text: HEARD[2], endMs: 112000 })?.reason).toBe("suggested")
+    })
+})
+
 describe("heard words", () => {
     it("drops bracketed sound labels in any script and keeps real refrains", () => {
         expect(heardWords("(music) [സംഗീതം] （音楽） ♪ I sing ♪")).toEqual(["i", "sing"])

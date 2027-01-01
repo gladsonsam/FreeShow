@@ -26,6 +26,8 @@ export enum ToMain {
     AI_STATUS = "AI_STATUS",
     AI_TRANSCRIPT = "AI_TRANSCRIPT",
     AI_HEARD = "AI_HEARD",
+    AI_SAID = "AI_SAID",
+    AI_BESIDE_STATUS = "AI_BESIDE_STATUS",
     // Unified provider callbacks
     PROVIDER_CONNECT = "PROVIDER_CONNECT",
     PROVIDER_PROJECTS = "PROVIDER_PROJECTS",
@@ -82,7 +84,9 @@ export interface ToMainSendPayloads {
     // AI
     [ToMain.AI_STATUS]: { state: "listening" | "stopped" | "error"; message?: string }
     [ToMain.AI_HEARD]: { words: { text: string; atMs: number }[]; letters?: { alphabet: string[]; costs: Uint8Array }; startMs: number; endMs: number; latencyMs?: number }
-    [ToMain.AI_TRANSCRIPT]: { text: string; interim?: boolean; startMs?: number; endMs?: number; language?: string; music?: boolean; utteranceEnd?: boolean; confidence?: number; glue?: boolean }
+    [ToMain.AI_SAID]: { text: string; language?: string; endMs: number; latencyMs?: number }
+    [ToMain.AI_BESIDE_STATUS]: { model: string; state: "listening" | "error"; message?: string }
+    [ToMain.AI_TRANSCRIPT]: { text: string; beside?: boolean; interim?: boolean; startMs?: number; endMs?: number; language?: string; music?: boolean; utteranceEnd?: boolean; confidence?: number; glue?: boolean }
     [ToMain.HID_DATA]: { path?: string; data: number[] }
 }
 

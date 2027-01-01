@@ -1,9 +1,10 @@
 import { get, writable } from "svelte/store"
+import { languageOption } from "../../../types/ai/speechModels"
 import { Main } from "../../../types/IPC/Main"
 import { videoPlaybackPriority } from "../../audio/playbackPriority"
 import { MicCapture } from "../../audio/micCapture"
 import { requestMain, sendMain } from "../../IPC/main"
-import { ai, aiSttStatus } from "../../stores"
+import { ai, aiSttStatus, sttBeside } from "../../stores"
 import { logTrainingEvent } from "../../training/events"
 
 export const audioLevelStore = writable<number>(0.0)
@@ -11,6 +12,9 @@ export const audioLevelStore = writable<number>(0.0)
 export function resolveSttEngine(): string {
     return get(ai)?.stt?.engine || "nemotron"
 }
+
+// A model that was downloaded while listening takes part from the next start.
+export const modelsReady = writable(0)
 
 type AudioLevelCallback = (level: number) => void
 
@@ -60,9 +64,14 @@ export class SpeechToText {
     static async restartEngine(operationId?: number) {
         const token = operationId ?? ++this.sessionToken
         const engine = resolveSttEngine()
-        const engineOptions = get(ai)?.stt?.engineOptions?.[engine] || {}
+        const { engineOptions: saved, languages = [], beside = "" } = get(ai)?.stt || {}
+        const engineOptions = {
+            language: languageOption(engine, languages),
+            ...saved?.[engine]
+        }
+        sttBeside.set({ model: "", finalized: "", unprocessed: "" })
 
-        const result = await requestMain(Main.AI_LISTEN_START, { engine, engineOptions }, undefined, engine !== "nemotron" ? 180000 : 60000)
+        const result = await requestMain(Main.AI_LISTEN_START, { engine, engineOptions, beside }, undefined, engine !== "nemotron" ? 180000 : 60000)
 
         if (token !== this.sessionToken) return { ok: false, aborted: true }
         if (!result?.started) return { ok: false, error: result?.error }

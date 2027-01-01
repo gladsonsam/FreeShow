@@ -17,7 +17,11 @@ const RUNTIMES: Record<string, string> = {
 const target = `${process.platform}-${process.arch}`
 const packageDir = (runtimeDir: string) => path.join(runtimeDir, "openvino-node")
 
-export const isOpenvinoPlatformSupported = () => target in RUNTIMES
+// Inside Electron on Linux it crashes at its first call: memory taken from one allocator is given back
+// to the other. Seen with Electron 45 and OpenVINO 2026.5; try again after an update of either.
+const isCrashing = process.platform === "linux" && !!process.versions.electron
+
+export const isOpenvinoPlatformSupported = () => target in RUNTIMES && !isCrashing
 
 export function isOpenvinoReady(runtimeDir: string): boolean {
     return ["package.json", "bin/ov_node_addon.node"].every((file) => fs.existsSync(path.join(packageDir(runtimeDir), file)))

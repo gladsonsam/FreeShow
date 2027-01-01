@@ -12,7 +12,7 @@
     import Tabs from "../../../components/main/Tabs.svelte"
     import { activePage, activePopup, activeTriggerFunction, ai, aiSmartAction, aiSttStatus, autoLyrics, language, mediaDownloads, popupData, settingsTab, special, sttTempDisabled, sttTranscript } from "../../../stores"
     import { translateText } from "../../../utils/language"
-    import { audioLevelStore, resolveSttEngine, SpeechToText } from "../../stt/stt"
+    import { audioLevelStore, modelsReady, resolveSttEngine, SpeechToText } from "../../stt/stt"
     import { AiManager } from "../../manager/AiManager"
     import AiChat from "./AiChat.svelte"
     import AiRing from "./AiRing.svelte"
@@ -108,7 +108,7 @@
         liveDetectionState.set(next)
         if (next === "listening") AiManager.prepare()
     })
-    $: liveSession.sync({ enabled: !!isEnabled, mic: micDeviceId || "", engine: engineId, paused: $sttTempDisabled || $videoPlaybackPriority })
+    $: liveSession.sync({ enabled: !!isEnabled, mic: micDeviceId || "", engine: [engineId, $ai.stt?.beside, $ai.stt?.languages, $modelsReady].join(" "), paused: $sttTempDisabled || $videoPlaybackPriority })
     $: if (state === "listening" && $aiSttStatus.state === "error") liveSession.fail()
 
     $: detection = detectionState(!!isEnabled, $sttTempDisabled, $videoPlaybackPriority, $liveDetectionState)

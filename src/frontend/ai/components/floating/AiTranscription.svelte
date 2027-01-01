@@ -4,19 +4,27 @@
     import T from "../../../components/helpers/T.svelte"
     import MaterialButton from "../../../components/inputs/MaterialButton.svelte"
     import Center from "../../../components/system/Center.svelte"
-    import { aiSmartAction, aiSttStatus, aiSuggestions, outLocked, scriptures, sttTranscript } from "../../../stores"
+    import { aiSmartAction, aiSttStatus, aiSuggestions, ai, outLocked, scriptures, sttBeside, sttTranscript } from "../../../stores"
     import { translateText } from "../../../utils/language"
+    import { speechModel } from "../../../../types/ai/speechModels"
+    import { languageNames } from "../../stt/spokenLanguages"
     import { Transcript } from "../../stt/transcript"
     import ConfidenceMeter from "./ConfidenceMeter.svelte"
 
     export let state: "loading" | "inactive" | "error" | "listening" | "processing" = "inactive"
+
+    // a second model writes the same speech in another language
+    let showBeside = false
+    $: hasBeside = !!($sttBeside.finalized || $sttBeside.unprocessed)
+    $: transcript = showBeside && hasBeside ? $sttBeside : $sttTranscript
+    $: heardBy = (id: string | undefined, other = "") => languageNames(($ai.stt?.languages || []).filter((code) => speechModel(id)?.languages.includes(code) && !speechModel(other)?.languages.includes(code))) || speechModel(id)?.name || ""
 
     // the transcript follows the speech while pinned to the bottom - scrolling up to read
     // history stops the auto-jump until the user returns to the bottom
     let transcriptElem: HTMLElement | undefined
     let transcriptPinned = true
     let autoScrollTimer: NodeJS.Timeout | null = null
-    $: if (transcriptPinned && ($sttTranscript.finalized || $sttTranscript.unprocessed) && transcriptElem) scrollToBottom()
+    $: if (transcriptPinned && (transcript.finalized || transcript.unprocessed) && transcriptElem) scrollToBottom()
     function scrollToBottom() {
         setTimeout(() => {
             if (!transcriptElem) return
@@ -46,6 +54,13 @@
     }
 </script>
 
+{#if hasBeside && state !== "error"}
+    <div class="languages">
+        <MaterialButton small isActive={!showBeside} style="padding: 4px 12px;" on:click={() => (showBeside = false)}>{heardBy($ai.stt?.engine || "nemotron")}</MaterialButton>
+        <MaterialButton small isActive={showBeside} style="padding: 4px 12px;" on:click={() => (showBeside = true)}>{heardBy($sttBeside.model, $ai.stt?.engine || "nemotron")}</MaterialButton>
+    </div>
+{/if}
+
 <div class="card-body">
     {#if state === "error"}
         <p class="placeholder error">{translateText($aiSttStatus.message || "Something went wrong...")}</p>
@@ -54,15 +69,15 @@
             <div class="spinner large"></div>
             <p><T id="ai.processing" /></p>
         </div>
-    {:else if $sttTranscript.finalized || $sttTranscript.unprocessed}
+    {:else if transcript.finalized || transcript.unprocessed || hasBeside}
         <div class="transcript-box" bind:this={transcriptElem} on:scroll={onTranscriptScroll}>
             <p>
-                {$sttTranscript.finalized}{#if $sttTranscript.unprocessed}{" "}<span class="interim">{$sttTranscript.unprocessed}</span>{/if}
+                {transcript.finalized}{#if transcript.unprocessed}{" "}<span class="interim">{transcript.unprocessed}</span>{/if}
             </p>
 
-            {#if $sttTranscript.finalized}
+            {#if transcript.finalized}
                 <div class="transcript-actions">
-                    <MaterialButton icon="copy" title="actions.copy" style="padding: 10px;" on:click={() => Transcript.copy()} />
+                    <MaterialButton icon="copy" title="actions.copy" style="padding: 10px;" on:click={() => Transcript.copy(transcript.finalized)} />
                 </div>
             {/if}
         </div>
@@ -136,6 +151,12 @@
         align-items: center;
         justify-content: center;
         overflow-y: auto;
+    }
+
+    .languages {
+        display: flex;
+        gap: 4px;
+        padding: 6px 14px 0;
     }
 
     .transcript-box {

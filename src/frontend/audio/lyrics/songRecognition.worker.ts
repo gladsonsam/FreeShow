@@ -2,7 +2,7 @@ import { LyricFollower, type HeardLetters } from "./lyricFollower"
 import { SlideHinter, type HeardWord, type HintSong } from "./slideHint"
 import { SongAdvisor, type AdvisorDocument } from "./songAdvisor"
 
-type Query = { type: "query"; text: string; words?: HeardWord[]; letters?: HeardLetters; startMs?: number; endMs: number; latencyMs: number; revision: number; request: number }
+type Query = { type: "query"; text: string; words?: HeardWord[]; letters?: HeardLetters; sound?: boolean; isReading?: boolean; startMs?: number; endMs: number; latencyMs: number; revision: number; request: number }
 type Message = { type: "index"; documents: AdvisorDocument[]; preferredIds: string[]; revision: number } | { type: "live"; live: HintSong | null } | { type: "dismiss"; id: string } | { type: "reset" } | Query
 
 const ADVICE_MS = 11500 // overlapping windows would confirm a song with the same words twice
@@ -44,6 +44,10 @@ self.onmessage = (event: MessageEvent<Message>) => {
         else if (message.type === "query") {
             const answer = { type: "result", revision: message.revision, request: message.request }
             const seenMs = message.endMs + message.latencyMs
+            if (message.sound) {
+                self.postMessage({ ...answer, advice: advisor.receiveSound(message) })
+                return
+            }
             if (message.letters) {
                 followedMs = message.endMs
                 self.postMessage({ ...answer, advice: null, hint: follower.receive(message.letters, message.endMs, seenMs), followed: true })

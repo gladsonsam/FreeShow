@@ -53,6 +53,7 @@ import {
     activeShow,
     activeTimers,
     aiSttStatus,
+    sttBeside,
     alertMessage,
     audioData,
     cloudSyncData,
@@ -752,5 +753,7 @@ export const mainResponses: MainResponses = {
     // AI
     [ToMain.AI_STATUS]: (data) => aiSttStatus.set(data),
     [ToMain.AI_TRANSCRIPT]: (data) => Transcript.push(data),
-    [ToMain.AI_HEARD]: (data) => Transcript.heard(data)
+    [ToMain.AI_HEARD]: (data) => Transcript.heard(data),
+    [ToMain.AI_SAID]: (data) => Transcript.said(data),
+    [ToMain.AI_BESIDE_STATUS]: ({ model, message }) => sttBeside.set({ model, finalized: "", unprocessed: "", error: message })
 }

@@ -1,13 +1,13 @@
 import type { Bible } from "json-bible/lib/Bible"
+import { bookKey, escapePattern, LETTER, plainText, WORD_START } from "../text/words"
 import type { BibleCacheData } from "./BibleCacheManager"
 import { CHAPTER_PATTERN, ORDINAL_PREFIX_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
 
 export function tokenizeText(text: string): string[] {
     if (!text || typeof text !== "string") return []
-    return text
-        .toLowerCase()
+    return plainText(text)
         .replace(/['’`\-_]/g, " ")
-        .replace(/[^\p{L}\p{N}\s]/gu, "")
+        .replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")
         .split(/\s+/)
         .filter((w) => w.length > 1)
 }
@@ -18,7 +18,7 @@ export function tokenizeText(text: string): string[] {
 export async function buildBibleCache(bible: { books: Bible["books"] }): Promise<BibleCacheData> {
     const versePool: string[] = []
     const verseToIdMap: Map<string, number> = new Map()
-    const referenceIndex: Map<string, { bookName: string; chapterNumber: number; startVerseId: number; verseCount: number }> = new Map()
+    const referenceIndex: BibleCacheData["referenceIndex"] = new Map()
     const vocabPool: string[] = []
     const vocabToIdMap: Map<string, number> = new Map()
     const bookNames: string[] = []
@@ -40,7 +40,7 @@ export async function buildBibleCache(bible: { books: Bible["books"] }): Promise
     for (const book of bible.books) {
         bookNames.push(book.name)
         for (const chapter of book.chapters) {
-            const refKey = `${book.name.toLowerCase()} ${chapter.number}`
+            const refKey = `${bookKey(book.name)} ${chapter.number}`
             const startVerseId = totalVerses
             let chapterVerseCount = 0
 
@@ -82,7 +82,9 @@ export async function buildBibleCache(bible: { books: Bible["books"] }): Promise
 
             referenceIndex.set(refKey, {
                 bookName: book.name,
-                chapterNumber: chapter.number,
+                // some files have them as text
+                bookNumber: Number(book.number),
+                chapterNumber: Number(chapter.number),
                 startVerseId,
                 verseCount: chapterVerseCount
             })
@@ -137,8 +139,9 @@ export async function buildBibleCache(bible: { books: Bible["books"] }): Promise
         }
     }
 
-    const bookPattern = bookNames.map((b) => b.replace(/\s+/g, "\\s+")).join("|")
-    const refRegex = new RegExp(`\\b((?:(?:[1-3]|${ORDINAL_PREFIX_PATTERN})\\s+)?(?:${bookPattern}))\\b\\s*(?:${CHAPTER_PATTERN})?\\s*(\\d+)(?:[\\s,:.]+(?:${VERSE_PATTERN})?\\s*(\\d+)(?:\\s*[-–—]\\s*(\\d+))?)?`, "iu")
+    const bookPattern = bookNames.map((name) => escapePattern(bookKey(name)).replace(/\s+/g, "\\s+")).join("|")
+    const numbered = `(?:(?:[1-3]|${ORDINAL_PREFIX_PATTERN})\\s+)?`
+    const refRegex = new RegExp(`${WORD_START}(${numbered}(?:${bookPattern}))(?!${LETTER})\\s*(?:${CHAPTER_PATTERN})?\\s*(\\d+)(?:[\\s,:.]+(?:${VERSE_PATTERN})?\\s*(\\d+)(?:\\s*[-–—]\\s*(\\d+))?)?`, "iu")
 
     return {
         versePool,

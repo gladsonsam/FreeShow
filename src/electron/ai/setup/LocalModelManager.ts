@@ -3,6 +3,7 @@ import fs from "fs"
 import path from "path"
 import type { AiSetupOptions, EngineStatus } from "../../../types/ai/Ai"
 import { createFolder, getFolderSize } from "../../utils/files"
+import { LANGUAGE_MODELS } from "./models/languageModels"
 
 export async function aiHandleLocalSetup(data: AiSetupOptions): Promise<boolean> {
     const { action, engineId, modelId, customPath } = data
@@ -18,7 +19,7 @@ export async function aiHandleLocalSetup(data: AiSetupOptions): Promise<boolean>
     return actions[action]?.() ?? false
 }
 
-const SPEECH_MODELS = ["nemotron", "lyrics-whisper", "parakeet", "lyrics-follower", "quick-listening"]
+export const SPEECH_MODELS = ["nemotron", "lyrics-whisper", "parakeet", "lyrics-follower", "quick-listening", ...LANGUAGE_MODELS]
 const BIN_DIR = path.join(app.getPath("userData"), "bin")
 
 export class LocalModelManager {
@@ -29,7 +30,7 @@ export class LocalModelManager {
         if (engineId === "lyrics-follower") return require("./models/lyricsFollower").LyricsFollowerSetupManager
         if (engineId === "quick-listening") return require("./models/quickListening").QuickListeningSetupManager
         if (engineId === "nemotron") return require("./models/nemotron").NemotronSetupManager
-        return null
+        return require("./models/languageModels").languageModelSetup(engineId)
     }
 
     private static removePath(targetPath: string, isDir = false): boolean {

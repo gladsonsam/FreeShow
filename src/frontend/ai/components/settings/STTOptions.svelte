@@ -11,17 +11,9 @@
     import { activePopup, ai, mediaDownloads, popupData } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import { resolveSttEngine } from "../../stt/stt"
+    import SpokenLanguages from "../shared/SpokenLanguages.svelte"
 
     $: options = $ai.stt || {}
-
-    function updateValue(key: string, value: any) {
-        ai.update((a) => {
-            if (!a.stt) a.stt = {}
-            a.stt[key] = value
-
-            return a
-        })
-    }
 
     function updateMicrophone(id: string) {
         const label = id ? microphones.find((microphone) => microphone.value === id)?.label || "" : ""
@@ -58,28 +50,25 @@
         })
     }
 
-    const engineOptions = [
-        { value: "parakeet", label: "Parakeet" },
-        { value: "lyrics-whisper", label: "Whisper medium" },
-        { value: "nemotron", label: "Nemotron" }
-    ]
     $: selectedEngine = $ai.stt?.engine || resolveSttEngine()
 </script>
 
 <Title label="ai.transcription" icon="microphone" />
-<MaterialDropdown label="ai.engine" options={engineOptions} value={selectedEngine} on:change={(event) => updateValue("engine", event.detail)} />
+<SpokenLanguages />
 
-<MaterialPopupButton
-    label="ai.manage_model"
-    name={status?.ready ? "ai.model_ready" : "ai.model_setup"}
-    value={selectedEngine}
-    popupId="ai_model_manager"
-    icon="edit"
-    openEvent={() => {
-        popupData.set({ mode: "transcription" })
-        activePopup.set("ai_model_manager")
-    }}
-/>
+{#if selectedEngine === "parakeet"}
+    <MaterialPopupButton
+        label="ai.manage_model"
+        name={status?.ready ? "ai.model_ready" : "ai.model_setup"}
+        value={selectedEngine}
+        popupId="ai_model_manager"
+        icon="edit"
+        openEvent={() => {
+            popupData.set({ mode: "transcription" })
+            activePopup.set("ai_model_manager")
+        }}
+    />
+{/if}
 
 <MaterialDropdown label="ai.microphone_input" options={microphones} value={options.micDeviceId || ""} on:change={(e) => updateMicrophone(e.detail)} />
 {#if status?.error}<Tip type="warning" value={status.error} top={8} />{/if}

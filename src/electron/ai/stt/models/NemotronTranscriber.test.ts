@@ -7,6 +7,10 @@ vi.mock("../../setup/models/nemotron", () => ({ NemotronSetupManager: {} }))
 vi.mock("../../setup/models/lyricsWhisper", () => ({ LyricsWhisperSetupManager: {} }))
 vi.mock("../../setup/models/quickListening", () => ({ QuickListeningSetupManager: {} }))
 vi.mock("../../setup/models/parakeet", () => ({ ParakeetSetupManager: {} }))
+vi.mock("../../setup/models/languageModels", () => ({
+    languageModel: () => null,
+    languageModelSetup: () => null
+}))
 import { NemotronTranscriber } from "./NemotronTranscriber"
 
 describe("transcription yields to video playback", () => {

@@ -1,4 +1,5 @@
 import path from "path"
+import type { SpeechFiles } from "../../setup/models/languageModels"
 import { loadSherpa } from "../../setup/sherpa-onnx"
 import type { DriverCallbacks, HeardWindow, TranscriberSegment, TranscriptionDriver } from "../sttHelper"
 import { findRepeatedTail, isMusicAnnotation, segmentConfidence } from "../sttHelper"
@@ -11,7 +12,21 @@ const NEMOTRON_FILES = {
     vad: "silero_vad.onnx"
 } as const
 
-export type NemotronWorkerRequest = { type: "start"; engine?: "nemotron" | "whisper" | "parakeet" | "lyrics" | "quick"; language?: string; decodeLanguage?: string; modelDir?: string; runtimeDir?: string } | { type: "follow"; follow: boolean } | { type: "closely" } | { type: "ease"; easy: boolean } | { type: "audio"; data: Uint8Array; skippedSamples?: number } | { type: "stop" }
+export type NemotronWorkerRequest =
+    | {
+          type: "start"
+          engine?: string
+          files?: SpeechFiles
+          language?: string
+          decodeLanguage?: string
+          modelDir?: string
+          runtimeDir?: string
+      }
+    | { type: "follow"; follow: boolean }
+    | { type: "closely" }
+    | { type: "ease"; easy: boolean }
+    | { type: "audio"; data: Uint8Array; skippedSamples?: number }
+    | { type: "stop" }
 export type NemotronWorkerResponse = { type: "ready" } | { type: "segment"; segment: TranscriberSegment } | { type: "interim"; text: string } | { type: "window"; window: HeardWindow } | { type: "error"; message: string } | { type: "stopped" } | { type: "alive" } | { type: "audio-ready" }
 
 const SAMPLE_RATE = 16000

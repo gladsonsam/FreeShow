@@ -5,6 +5,7 @@ import { heardWords } from "./heardWords"
 import type { LyricSlide } from "./lyricSlides"
 import { SlideFollower } from "./slideFollower"
 import { LyricIndex, type LyricCandidate, type LyricDocument } from "./songRecognition"
+import { SongSounds, type SongSound } from "./songSounds"
 import { sameLyrics } from "./songVersions"
 
 export interface AdvisorDocument extends LyricDocument {
@@ -31,6 +32,11 @@ const LIVE_MIN = 0.35
 const LEAD = 0.15 // a new song must explain the words this much better than the one on screen
 const PLANNED = { score: 0.5, evidence: 9 }
 const LIBRARY = { score: 0.6, evidence: 16 }
+const RESTART_MS = 15000 // two models tell the time a little differently
+
+// Found by sound. Songs share their phrases with each other and with preaching, and little is sung in
+// a few seconds, so what was heard of a song is added up line by line.
+const SOUND = { line: 8000, within: 45000, lines: 2, evidence: 10, lead: 0.5, planned: 1.2, used: 1.05 }
 
 export class SongAdvisor {
     private index: LyricIndex
@@ -42,6 +48,8 @@ export class SongAdvisor {
     private handled = new Map<string, number>()
     private candidate: { id: string; at: number } | null = null
     private clock = 0
+    private sounds: SongSounds
+    private sounded: { endMs: number; songs: Map<string, SongSound> }[] = []
 
     constructor(documents: AdvisorDocument[], plannedIds: string[] = [], previous?: SongAdvisor) {
         if (previous) {
@@ -50,6 +58,7 @@ export class SongAdvisor {
             this.parts = previous.parts
         }
         this.index = new LyricIndex(documents)
+        this.sounds = new SongSounds(documents, previous?.sounds)
         this.documents = new Map(documents.map((doc) => [doc.id, doc]))
         this.planned = new Set(plannedIds.filter((id) => this.documents.has(id)))
     }
@@ -59,6 +68,7 @@ export class SongAdvisor {
     reset() {
         this.parts = []
         this.candidate = null
+        this.sounded = []
     }
     setLive(live: LiveSong | null) {
         if (live?.id !== this.live?.id) {
@@ -76,8 +86,7 @@ export class SongAdvisor {
 
     // latencyMs: how long after endMs the operator will see the answer
     receive(segment: { text: string; startMs?: number; endMs: number }, latencyMs = 0): Advice {
-        if (segment.endMs < this.clock) this.restartClock()
-        this.clock = segment.endMs
+        this.tick(segment.endMs)
         const words = heardWords(segment.text)
         this.parts = this.parts.filter((part) => segment.endMs - part.endMs < CONTEXT_MS)
         if (words.length < 3) return { reason: "no-words", suggestion: null, predicted: this.holding(), top: null }
@@ -114,9 +123,54 @@ export class SongAdvisor {
         return { reason: "suggested", suggestion: best, predicted, top }
     }
 
+    /** What was heard in the last seconds, in a language that is compared by its sound. */
+    receiveSound({ text, endMs, isReading }: { text: string; endMs: number; isReading?: boolean }): Advice | null {
+        this.tick(endMs)
+        this.sounded = this.sounded.filter((heard) => endMs - heard.endMs <= SOUND.within)
+        this.sounded.push({ endMs, songs: this.sounds.hear(text) })
+
+        const [best, next] = this.bestSounds()
+        if (!best) return null
+        const { id, lines } = best
+        const title = this.documents.get(id)!.title
+        const evidence = Math.round(best.score)
+        const top = { id, title, score: Math.min(1, best.score / 100), evidence, planned: this.planned.has(id) }
+        const answer = (reason: AdvisorReason, suggestion: LyricCandidate | null = null): Advice => ({ reason, suggestion, predicted: suggestion ? { showId: id, slideIndex: null, score: top.score } : this.holding(), top })
+        if (best.score - SOUND.lead * (next?.score || 0) < SOUND.evidence) return null
+        if (this.live && this.same(id, this.live.id)) return answer("follows-live-song")
+        if (lines < SOUND.lines || isReading) return answer("unconfirmed")
+        if (this.wasHandled(id)) return answer("already-handled")
+        this.handled.set(id, this.clock)
+        return answer("suggested", { id, title, excerpt: best.excerpt, score: top.score, evidence })
+    }
+
+    // The song that was heard most in the last lines, and the one after it.
+    private bestSounds() {
+        const songs = new Map<string, { id: string; score: number; lines: number; excerpt: string }>()
+        let begin = Infinity
+        for (const heard of [...this.sounded].reverse()) {
+            if (heard.endMs > begin - SOUND.line) continue // most of it was in the one after
+            begin = heard.endMs
+            for (const [id, { score, excerpt }] of heard.songs) {
+                const song = songs.get(id)
+                if (song) Object.assign(song, { score: song.score + score, lines: song.lines + 1 })
+                else songs.set(id, { id, score, lines: 1, excerpt })
+            }
+        }
+        const prefer = (id: string) => (id === this.live?.id || this.planned.has(id) ? SOUND.planned : this.documents.get(id)?.used ? SOUND.used : 1)
+        const ranked = [...songs.values()].map((song) => ({ ...song, score: song.score * prefer(song.id) })).sort((a, b) => b.score - a.score)
+        // the same song is often in the library several times
+        return [ranked[0], ranked.find(({ id }) => !this.same(id, ranked[0].id))]
+    }
+
+    private tick(endMs: number) {
+        if (endMs < this.clock - RESTART_MS) this.restartClock(endMs)
+        this.clock = Math.max(this.clock, endMs)
+    }
     // Turning the microphone off and on starts the audio clock from zero again.
-    private restartClock() {
-        for (const [id, at] of this.handled) this.handled.set(id, at - this.clock)
+    private restartClock(endMs: number) {
+        for (const [id, at] of this.handled) this.handled.set(id, at - this.clock + endMs)
+        this.clock = endMs
         this.reset()
     }
     private holding() {

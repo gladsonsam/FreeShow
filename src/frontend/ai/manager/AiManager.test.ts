@@ -4,6 +4,7 @@ vi.mock("../../audio/playbackPriority", async () => {
     return { videoPlaybackPriority: writable(false) }
 })
 const h = vi.hoisted(() => ({ getCache: vi.fn(), log: vi.fn(), send: vi.fn(), onReady: null as any }))
+vi.mock("../../audio/lyrics/songRecognitionController", () => ({ songRecognitionController: { setReading: vi.fn() } }))
 vi.mock("../../IPC/main", () => ({ sendMain: h.send }))
 vi.mock("../../components/actions/apiHelper", () => ({ startScripture: vi.fn() }))
 vi.mock("../../components/helpers/output", () => ({ getFirstActiveOutput: vi.fn() }))
@@ -26,7 +27,7 @@ import { ReferenceDetector } from "../scripture/BibleSearchDetector"
 import { buildBibleCache } from "../scripture/buildBibleCache"
 
 const TEXT = ["The Lord reigns, He is clothed with majesty", "Your throne is established from of old", "The floods have lifted up their voice", "More than the sounds of many waters", "Your testimonies are fully confirmed"]
-const books: any = ["Psalm", "John"].map((name) => ({ name, chapters: [3, 4].map((number) => ({ number, verses: TEXT.map((text, i) => ({ number: i + 1, text: `${text} ${name} ${number}` })) })) }))
+const books: any = ["Psalm", "John"].map((name, i) => ({ number: [19, 43][i], name, chapters: [3, 4].map((number) => ({ number, verses: TEXT.map((text, i) => ({ number: i + 1, text: `${text} ${name} ${number}` })) })) }))
 books.push({ name: "Numbers", chapters: [{ number: 1, verses: Array.from({ length: 3000 }, (_, i) => ({ number: i + 1, text: "And it came to pass" })) }] }) // so that the words above are rare
 const bible = async (findQuote: () => Promise<any> = async () => null) => Object.assign(new ReferenceDetector(await buildBibleCache({ books })), { findQuote })
 const useBible = async () => {
@@ -99,6 +100,25 @@ describe("scripture suggestions with bilingual collections", () => {
         await AiManager.findReference("John 4 verse 5 says John 4")
         expect(suggested()).toEqual([])
     })
+    it("stops offering a verse by its words after it was passed up twice, until it is asked for or shown", () => {
+        vi.useFakeTimers()
+        vi.setSystemTime(Date.now() + 3600000)
+        ;(ai as any).set({ enabled: true, scripture: { confidence: "ask" } })
+        const offer = (scriptureMatchType?: "content") => {
+            aiSuggestions.set([])
+            vi.advanceTimersByTime(30000)
+            AiManager.newMatch({ type: "scripture", content: "John 4:3", confidence: 85, scriptureMatchType })
+            return suggested().length
+        }
+        expect([offer("content"), offer("content"), offer("content"), offer("content")]).toEqual([1, 1, 0, 0])
+        expect([offer(), offer("content")]).toEqual([1, 1])
+        expect([offer("content"), offer("content")]).toEqual([1, 0])
+        show("John 4:2")
+        expect(offer("content")).toBe(1)
+        aiSuggestions.set([])
+        ;(outputs as any).set({})
+        vi.useRealTimers()
+    })
     it("takes a verse to belong to the passage on screen, not to one suggested earlier", async () => {
         await useBible()
         await AiManager.findReference("then John 3 verse 4")
@@ -146,6 +166,41 @@ describe("scripture suggestions with bilingual collections", () => {
         expect(h.send).not.toHaveBeenCalled()
         await AiManager.findReference("let us turn to Psalms")
         expect(h.send).toHaveBeenCalledOnce()
+    })
+    it("finds what is read in a language that only a second model hears, in the Bible on screen", async () => {
+        const verses = ["യഹോവ വാഴുന്നു അവൻ മഹിമ ധരിച്ചിരിക്കുന്നു", "നിന്റെ സിംഹാസനം പുരാതനമേ സ്ഥിരമായിരിക്കുന്നു", "നദികൾ ഉയർത്തുന്നു നദികൾ ശബ്ദം ഉയർത്തുന്നു", "സമുദ്രത്തിലെ വൻതിരകളുടെ മുഴക്കം", "നിന്റെ സാക്ഷ്യങ്ങൾ എത്രയും നിശ്ചയമുള്ളവ"]
+        const inMalayalam = ["സങ്കീർത്തനങ്ങൾ", "യോഹന്നാൻ"].map((name, i) => ({ number: [19, 43][i], name, chapters: [3, 4].map((number) => ({ number, verses: verses.map((text, i) => ({ number: i + 1, text: `${text} ${name}` })) })) }))
+        const findSound = vi.fn(async (_text: string, _near?: any): Promise<any> => ({ book: 19, chapter: 3, verse: 4, lastVerse: 4, left: 20, score: 40, likeness: 0.8 }))
+        const malayalam = Object.assign(new ReferenceDetector(await buildBibleCache({ books: inMalayalam } as any)), { findQuote: async () => null, script: "malayalam", findSound })
+        const english = Object.assign(await bible(), { script: "latin" })
+        h.getCache.mockImplementation(async (id: string) => (id === "english" ? english : malayalam))
+        ;(AiManager as any).readyBibles = []
+        h.onReady(english)
+        h.onReady(malayalam)
+        aiSuggestions.set([])
+        show("")
+
+        await AiManager.said("നിന്റെ സിംഹാസനം പുരാതനമേ സ്ഥിരമായി")
+        expect(suggested()).toEqual(["Psalm 3:4"])
+        // the next one, when this one nearly ends
+        aiSuggestions.set([])
+        show("Psalm 3:4")
+        await AiManager.said("നിന്റെ സിംഹാസനം പുരാതനമേ സ്ഥിരമായി")
+        expect(suggested()).toEqual([])
+        findSound.mockResolvedValue({ book: 19, chapter: 3, verse: 4, lastVerse: 4, left: 4, score: 44, likeness: 0.8 })
+        await AiManager.said("സ്ഥിരമായിരിക്കുന്നു")
+        expect(suggested()).toEqual(["Psalm 3:5"])
+        // a reference counts for more than what it sounds like
+        aiSuggestions.set([])
+        await AiManager.said("യോഹന്നാൻ 4 ന്റെ 3")
+        expect(suggested()).toEqual(["John 4:3"])
+        // lyrics are full of verses
+        aiSuggestions.set([])
+        ;(outputs as any).set({ main: { enabled: true, active: true, out: { slide: { id: "song" } } } })
+        await AiManager.said("നിന്റെ സിംഹാസനം")
+        expect(suggested()).toEqual([])
+        show("")
+        ;(AiManager as any).readyBibles = []
     })
     it("only records suggestions in quiet mode", () => {
         aiSuggestions.set([])

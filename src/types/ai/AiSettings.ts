@@ -12,7 +12,10 @@ interface SttSettings {
     micDeviceId?: string
     micDeviceLabel?: string // finds the same input again when its id changes, e.g. after reinstalling Windows
 
+    languages?: string[] // spoken in the services, the most spoken one first
+    customModels?: boolean // the models below were chosen by hand, not for these languages
     engine?: string
+    beside?: string // a second model, for a language that the engine does not know
     // per-engine options
     engineOptions?: {
         [key: string]: SttEngineOptions

@@ -109,4 +109,35 @@ describe("shared song and scripture recognizer", () => {
         h.engines.parakeet.segment({ text: "and more", startMs: 61000, endMs: 67000 })
         expect(finals().pop()).toBe("and more")
     })
+    it("listens for another language with a second model, and goes on without it when it fails", async () => {
+        vi.mocked(sendToMain).mockClear()
+        const sent = (channel: string) =>
+            vi
+                .mocked(sendToMain)
+                .mock.calls.filter(([id]) => id === channel)
+                .map(([, data]) => data as any)
+        await SpeechToText.listen("nemotron", {}, "koyal-ml")
+        await vi.waitFor(() => expect(sent("AI_BESIDE_STATUS")).toEqual([{ model: "koyal-ml", state: "listening", message: undefined }]))
+        SpeechToText.pushAudio(new Uint8Array(32000))
+        const second = h.engines["language:koyal-ml"]
+        second.window({
+            words: [
+                { text: "പഴയത്", atMs: 1000 },
+                { text: "സങ്കീർത്തനം", atMs: 15000 },
+                { text: "23", atMs: 16000 }
+            ],
+            startMs: 0,
+            endMs: 17000
+        })
+        expect(sent("AI_SAID")).toEqual([expect.objectContaining({ text: "സങ്കീർത്തനം 23", language: "ml" })])
+        second.segment({ text: "സങ്കീർത്തനം 23", startMs: 15000, endMs: 17000 })
+        expect(sent("AI_TRANSCRIPT")).toEqual([expect.objectContaining({ text: "സങ്കീർത്തനം 23", beside: true })])
+        expect(sent("AI_HEARD")).toEqual([])
+
+        second.error("This computer is too slow for a second language")
+        expect(sent("AI_BESIDE_STATUS").pop()).toMatchObject({ state: "error" })
+        h.engines.nemotron.segment({ text: "still here", startMs: 17000, endMs: 18000 })
+        expect(sent("AI_TRANSCRIPT").pop()).toMatchObject({ text: "still here" })
+        expect(sent("AI_STATUS").some(({ state }) => state === "error")).toBe(false)
+    })
 })

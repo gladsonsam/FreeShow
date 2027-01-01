@@ -1,3 +1,4 @@
+import { WORD_END, WORD_START } from "../text/words"
 import { COMPOUND_CONNECTORS, HUNDREDS_WORDS, MULTILINGUAL_RANGE_WORDS, ORDINAL_UNIT_WORDS, REVERSE_COMPOUND_CONNECTORS, REVERSE_COMPOUND_TENS, REVERSE_COMPOUND_UNITS, SPECIAL_COMPLEX_NUMBERS, TEEN_WORDS, TENS_WORDS, UNIT_WORDS } from "./numberDictionary"
 
 // Combined maps for single word replacements
@@ -17,23 +18,23 @@ const UNITS_KEYS = [...new Set([...Object.keys(UNIT_WORDS), ...Object.keys(ORDIN
 const CONNECTOR_PATTERN = COMPOUND_CONNECTORS.join("|")
 
 const RANGE_WORD_PATTERN = MULTILINGUAL_RANGE_WORDS.sort((a, b) => b.length - a.length).join("|")
-const RANGE_REGEX = new RegExp(`\\b(\\d+)\\s*[,:]?\\s*(?:${RANGE_WORD_PATTERN})\\s*(\\d+)\\b`, "giu")
+const RANGE_REGEX = new RegExp(`${WORD_START}(\\d+)\\s*[,:]?\\s*(?:${RANGE_WORD_PATTERN})\\s*(\\d+)${WORD_END}`, "giu")
 
-const COMPOUND_REGEX = new RegExp(`\\b(${TENS_KEYS})(?:[\\s-]+(?:${CONNECTOR_PATTERN})[\\s-]+|[\\s-]*)(${UNITS_KEYS})\\b`, "giu")
+const COMPOUND_REGEX = new RegExp(`${WORD_START}(${TENS_KEYS})(?:[\\s-]+(?:${CONNECTOR_PATTERN})[\\s-]+|[\\s-]*)(${UNITS_KEYS})${WORD_END}`, "giu")
 
 // German / Dutch / Norwegian reverse compounds like "einundzwanzig" (21), "eenentwintig" (21), "enogtjue" (21)
 const REVERSE_UNITS_KEYS = REVERSE_COMPOUND_UNITS.join("|")
 const REVERSE_TENS_KEYS = REVERSE_COMPOUND_TENS.join("|")
 const REVERSE_CONNECTORS = REVERSE_COMPOUND_CONNECTORS.join("|")
-const REVERSE_COMPOUND_REGEX = new RegExp(`\\b(${REVERSE_UNITS_KEYS})(?:${REVERSE_CONNECTORS})(${REVERSE_TENS_KEYS})\\b`, "giu")
+const REVERSE_COMPOUND_REGEX = new RegExp(`${WORD_START}(${REVERSE_UNITS_KEYS})(?:${REVERSE_CONNECTORS})(${REVERSE_TENS_KEYS})${WORD_END}`, "giu")
 
 // Special complex multi-word numbers sorted by length descending
 const SPECIAL_KEYS = Object.keys(SPECIAL_COMPLEX_NUMBERS).sort((a, b) => b.length - a.length)
-const SPECIAL_COMPLEX_REGEX = new RegExp(`\\b(${SPECIAL_KEYS.join("|")})\\b`, "giu")
+const SPECIAL_COMPLEX_REGEX = new RegExp(`${WORD_START}(${SPECIAL_KEYS.join("|")})${WORD_END}`, "giu")
 
 // Sorted all numbers regex for single word replacement
 const SORTED_NUMBER_WORDS = Object.keys(ALL_NUMBER_WORDS).sort((a, b) => b.length - a.length)
-const SINGLE_NUMBER_REGEX = new RegExp(`\\b(${SORTED_NUMBER_WORDS.join("|")})\\b`, "giu")
+const SINGLE_NUMBER_REGEX = new RegExp(`${WORD_START}(${SORTED_NUMBER_WORDS.join("|")})${WORD_END}`, "giu")
 
 const HUNDRED_WORD_KEYS = Object.keys(HUNDREDS_WORDS)
     .sort((a, b) => b.length - a.length)
@@ -41,7 +42,7 @@ const HUNDRED_WORD_KEYS = Object.keys(HUNDREDS_WORDS)
 const MULTIPLIER_WORDS = [...Object.keys(UNIT_WORDS), ...Object.keys(ORDINAL_UNIT_WORDS)].sort((a, b) => b.length - a.length).join("|")
 
 // Hundred regex: matches "2 cent 16", "deux cents seize", "to hundre og seksten", "one hundred and nineteen", etc.
-const HUNDRED_PATTERN = new RegExp(`\\b(?:(\\d+|${MULTIPLIER_WORDS})\\s*)?(${HUNDRED_WORD_KEYS})\\s*(?:(?:${CONNECTOR_PATTERN})\\s*)?(\\d+|${SORTED_NUMBER_WORDS.join("|")})?\\b`, "giu")
+const HUNDRED_PATTERN = new RegExp(`${WORD_START}(?:(\\d+|${MULTIPLIER_WORDS})\\s*)?(${HUNDRED_WORD_KEYS})\\s*(?:(?:${CONNECTOR_PATTERN})\\s*)?(\\d+|${SORTED_NUMBER_WORDS.join("|")})?${WORD_END}`, "giu")
 
 // Number words of other languages that are something else in English, such as Portuguese "um".
 // Book names are said in the language of the Bible, and so are the numbers that belong to them.
