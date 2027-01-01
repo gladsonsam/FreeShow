@@ -3,10 +3,14 @@
 import { scriptOf, soundOf, type Script } from "../text/sound"
 import { bookKey, plainText } from "../text/words"
 import type { BibleReferenceData } from "./BibleCacheManager"
+import { ORDINAL_WORDS } from "./ordinalWords"
 
 // For a number that belongs to the book already at hand. Compared by sound and without their ends.
 const CHAPTER_WORDS = "глава розділ κεφάλαιο פרק إصحاح الإصحاح أصحاح الأصحاح الفصل باب अध्याय অধ্যায় ਅਧਿਆਇ અધ્યાય ଅଧ୍ୟାୟ அதிகாரம் అధ్యాయం ಅಧ್ಯಾಯ അധ്യായം അദ്ധ്യായം ചാപ്റ്റർ පරිච්ඡේදය บท ບົດ ជំពូក အခန်းကြီး 장 편 章 篇 ምዕራፍ"
 const VERSE_WORDS = "стих вірш στίχος εδάφιο פסוק آية الآية عدد العدد آیت पद वचन आयत ओवी পদ ਆਇਤ કલમ ପଦ வசனம் వచనం ವಚನ വാക്യം വേർസ് පදය ข้อ ຂໍ້ ខ အခန်းငယ် 절 节 節 ቁጥር"
+
+// "The Roman letter" in one word is the book of Romans.
+const BOOK_WORDS = "ലേഖനം സുവിശേഷം പുസ്തകം"
 
 const NAME_SHARE = 0.65 // of a name that has to be heard, for its end changes
 const SHORTEST_NAME = 3
@@ -14,6 +18,8 @@ const TO_CHAPTER = 4 // words between the book and its chapter
 const TO_VERSE = 3
 const TO_RANGE = 2
 const TO_END = 12 // words after it
+
+const TO_BOOK = 9 // words from a verse back to its book
 
 type Token = { number: number; text: string } | { number?: undefined; text: string; sound: string }
 interface Book {
@@ -57,6 +63,8 @@ export class SpokenReferenceFinder {
     private books: Book[]
     private chapterWords: string[]
     private verseWords: string[]
+    private bookWords: string[]
+    private ordinals: { sound: string; number: number }[]
     private unspaced: boolean
 
     constructor(private cacheData: Pick<BibleReferenceData, "referenceIndex" | "bookNames">) {
@@ -66,6 +74,8 @@ export class SpokenReferenceFinder {
         const words = (text: string) => text.split(" ").map(sound).filter(Boolean)
         this.chapterWords = words(CHAPTER_WORDS)
         this.verseWords = words(VERSE_WORDS)
+        this.bookWords = words(BOOK_WORDS)
+        this.ordinals = ORDINAL_WORDS.flatMap((line) => line.split(" ").flatMap((forms, i) => forms.split("/").map((form) => ({ sound: sound(form), number: i + 1 })))).filter(({ sound }) => sound)
         this.books = cacheData.bookNames
             .map((name) => {
                 const key = bookKey(name)
@@ -90,7 +100,7 @@ export class SpokenReferenceFinder {
         if (!this.script) return null
         const tokens = this.read(transcript)
         for (let i = tokens.length - 1; i >= 0; i--) {
-            const found = this.findFrom(tokens, i) || (current && this.findVerse(tokens, i, current))
+            const found = this.findFrom(tokens, i, current) || (current && this.findVerse(tokens, i, current))
             if (found && found.end <= TO_END) return found
         }
         return null
@@ -98,14 +108,33 @@ export class SpokenReferenceFinder {
 
     private read(transcript: string): Token[] {
         const text = readTens(plainText(transcript))
-        return (text.match(/\d+|[\p{L}\p{M}]+/gu) || []).flatMap((word): Token[] => {
+        const tokens = (text.match(/\d+|[\p{L}\p{M}]+/gu) || []).flatMap((word): Token[] => {
             if (/^\d/.test(word)) return [{ number: Number(word), text: word }]
             const sound = soundOf(word, this.script!)
             return sound ? [{ text: word, sound }] : []
         })
+
+        const numbers = tokens.map((token, i) => this.ordinalAt(tokens, i))
+        return tokens.flatMap((token, i): Token[] => {
+            const number = numbers[i]
+            if (!number) return [token]
+            // "the third, 3, chapter"
+            return tokens.slice(i + 1, i + 3).some((next) => next.number === number) ? [] : [{ number, text: String(number) }]
+        })
+    }
+    // "First" is a number only where a chapter, a verse or a numbered book is counted.
+    private ordinalAt(tokens: Token[], at: number): number {
+        const token = tokens[at]
+        if (token.number !== undefined) return 0
+        const said = this.ordinals.filter(({ sound }) => isWord(token.sound, sound)).sort((a, b) => b.sound.length - a.sound.length)[0]
+        if (!said) return 0
+
+        const next = tokens[at + 1]
+        const isCounted = [next, tokens[at - 1]].some((other) => other && other.number === undefined && [...this.chapterWords, ...this.verseWords].some((word) => isWord(other.sound, word)))
+        return isCounted || next?.number !== undefined || (next && this.bookAt([{ number: said.number, text: "" }, next], 1)?.number) ? said.number : 0
     }
 
-    private findFrom(tokens: Token[], at: number): SpokenReference | null {
+    private findFrom(tokens: Token[], at: number, current?: { book: string; chapter: number }): SpokenReference | null {
         const book = this.bookAt(tokens, at)
         if (!book) return null
 
@@ -131,6 +160,9 @@ export class SpokenReferenceFinder {
         }
 
         const verseAt = this.nextNumber(tokens, chapterAt + 1, TO_VERSE)
+        // the chapter was missed when the only number is that of a verse
+        const isVerse = verseAt < 0 && this.isFollowedBy(tokens, chapterAt, this.verseWords)
+        if (isVerse) return current && bookKey(current.book) === book.key ? this.findVerse(tokens, chapterAt, current) : null
         const verse = verseAt < 0 ? 0 : tokens[verseAt].number!
         if (!verse || verse > count(chapter))
             return {
@@ -165,13 +197,16 @@ export class SpokenReferenceFinder {
         const text = said.join("")
         const before = tokens[at - 1]?.number ?? 0
 
+        const bookWord = this.bookWords.map((word) => said[0].indexOf(word.slice(0, -1))).find((start) => start > 0)
+        const nameLength = bookWord || said[0].length
+
         let best: (Book & { shared: number }) | null = null
         for (const book of this.books) {
             // "1 John" is not "John"
             if (book.number && book.number !== before) continue
             const shared = this.unspaced ? (said[0].includes(book.sound) ? book.sound.length : 0) : sharedStart(text, book.sound)
             // a word can go on after a name, but not long after
-            if (shared < book.enough || (!this.unspaced && shared < said[0].length * 0.5)) continue
+            if (shared < book.enough || (!this.unspaced && shared < nameLength * 0.5)) continue
             if (!best || shared > best.shared || (shared === best.shared && (book.number > best.number || (book.number === best.number && book.sound.length < best.sound.length)))) best = { ...book, shared }
         }
         if (!best) return null
@@ -192,6 +227,10 @@ export class SpokenReferenceFinder {
     private findVerse(tokens: Token[], at: number, { book, chapter }: { book: string; chapter: number }): SpokenReference | null {
         const number = tokens[at].number
         if (!number || !this.isNamed(tokens, at, this.verseWords)) return null
+        for (let i = at - 1; i >= 0 && i >= at - TO_BOOK; i--) {
+            const other = this.bookAt(tokens, i)
+            if (other && other.key !== bookKey(book)) return null
+        }
         for (let i = at - 1; i >= 0 && i >= at - 1 - TO_VERSE; i--) {
             const said = tokens[i].number
             if (said && this.isNamed(tokens, i, this.chapterWords)) {
@@ -218,10 +257,18 @@ export class SpokenReferenceFinder {
                 if (i > at) break
                 continue
             }
-            if (names.some((name) => token.sound.startsWith(name.length > 4 ? name.slice(0, -1) : name))) return true
+            if (names.some((name) => isWord(token.sound, name))) return true
         }
         return false
     }
+    private isFollowedBy(tokens: Token[], at: number, names: string[]): boolean {
+        return tokens.slice(at + 1, at + 3).some((token) => token.number === undefined && names.some((name) => isWord(token.sound, name)))
+    }
+}
+
+// Its end changes.
+function isWord(said: string, word: string): boolean {
+    return said.startsWith(word.length > 4 ? word.slice(0, -1) : word)
 }
 
 function sharedStart(a: string, b: string): number {

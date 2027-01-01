@@ -126,6 +126,11 @@ export class SongAdvisor {
     /** What was heard in the last seconds, in a language that is compared by its sound. */
     receiveSound({ text, endMs, isReading }: { text: string; endMs: number; isReading?: boolean }): Advice | null {
         this.tick(endMs)
+        // many songs are made from the Bible: what is read from it was not sung
+        if (isReading) {
+            this.sounded = []
+            return null
+        }
         this.sounded = this.sounded.filter((heard) => endMs - heard.endMs <= SOUND.within)
         this.sounded.push({ endMs, songs: this.sounds.hear(text) })
 
@@ -138,7 +143,7 @@ export class SongAdvisor {
         const answer = (reason: AdvisorReason, suggestion: LyricCandidate | null = null): Advice => ({ reason, suggestion, predicted: suggestion ? { showId: id, slideIndex: null, score: top.score } : this.holding(), top })
         if (best.score - SOUND.lead * (next?.score || 0) < SOUND.evidence) return null
         if (this.live && this.same(id, this.live.id)) return answer("follows-live-song")
-        if (lines < SOUND.lines || isReading) return answer("unconfirmed")
+        if (lines < SOUND.lines) return answer("unconfirmed")
         if (this.wasHandled(id)) return answer("already-handled")
         this.handled.set(id, this.clock)
         return answer("suggested", { id, title, excerpt: best.excerpt, score: top.score, evidence })

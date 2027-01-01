@@ -8,6 +8,8 @@ const INDIC = /[ऀ-ൿ]/
 // candrabindu, anusvara, visarga and nukta, the sign for u (barely said at the end of a word, and
 // written or not) and the one for no vowel
 const HARDLY_HEARD = [0x01, 0x02, 0x03, 0x3c, 0x41, 0x4d]
+// Short and long e and o, which older books write alike in the south of India: letters, then signs.
+const LONG_VOWELS: Record<number, number> = { 0x0e: 0x0f, 0x12: 0x13, 0x46: 0x47, 0x4a: 0x4b }
 // letters without a vowel in Malayalam and Bengali, and the signs of Gurmukhi that are left out at times
 const INDIC_SAME: Record<string, string> = {
     "\u0d7a": "\u0d23",
@@ -96,7 +98,10 @@ function indic(text: string): string {
     const letters = [...text.normalize("NFD")].map((letter) => INDIC_SAME[letter] ?? letter).join("")
     let sound = ""
     for (let i = 0; i < letters.length; i++) {
-        if (!INDIC.test(letters[i]) || !HARDLY_HEARD.includes(letters.charCodeAt(i) & 0x7f)) sound += letters[i]
+        const code = letters.charCodeAt(i)
+        const place = code & 0x7f
+        if (!INDIC.test(letters[i])) sound += letters[i]
+        else if (!HARDLY_HEARD.includes(place)) sound += String.fromCharCode(code - place + (LONG_VOWELS[place] ?? place))
     }
     return sound
 }

@@ -111,8 +111,9 @@ describe("songs in a language that is compared by its sound", () => {
     })
     it("waits while a passage is read that the song was made from", () => {
         const advisor = new SongAdvisor(songs)
-        HEARD.forEach((text, i) => expect(advisor.receiveSound({ text, endMs: i * 9000, isReading: true })?.suggestion).toBeNull())
-        expect(advisor.receiveSound({ text: HEARD[2], endMs: 27000 })?.suggestion?.id).toBe("grace")
+        HEARD.forEach((text, i) => expect(advisor.receiveSound({ text, endMs: i * 9000, isReading: true })).toBeNull())
+        expect(advisor.receiveSound({ text: HEARD[2], endMs: 27000 })?.suggestion).toBeNull()
+        expect(advisor.receiveSound({ text: HEARD[1], endMs: 36000 })?.suggestion?.id).toBe("grace")
     })
     it("adds up a slow song, of which only a few letters are heard at a time", () => {
         // as it was sung, and as the recognizer wrote it on 11 December 2026
