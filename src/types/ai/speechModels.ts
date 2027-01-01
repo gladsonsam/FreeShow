@@ -6,8 +6,8 @@ export interface SpeechModel {
     name: string
     languages: string[]
     megabytes: number
-    /** Runs on OpenVINO, which is not made for every computer. */
-    openvino?: boolean
+    /** Needs a 64-bit computer. */
+    needs64Bit?: boolean
     /** Hears one or a few languages well, and can listen next to a model that does not know them. */
     beside?: boolean
 }
@@ -19,7 +19,7 @@ const koyal = (language: string, name: string): SpeechModel => ({
     name: `Koyal ${name}`,
     languages: [language],
     megabytes: 260,
-    openvino: true,
+    needs64Bit: true,
     beside: true
 })
 const indic = (language: string, name: string): SpeechModel => ({
@@ -27,7 +27,7 @@ const indic = (language: string, name: string): SpeechModel => ({
     name: `IndicConformer ${name}`,
     languages: [language],
     megabytes: 482,
-    openvino: true,
+    needs64Bit: true,
     beside: true
 })
 
@@ -86,9 +86,12 @@ export const speechModel = (id: string | undefined) => SPEECH_MODELS.find((model
 /** Every language that can be heard, without the region: "pt" for "pt-BR". */
 export const SPOKEN_LANGUAGES = [...new Set(SPEECH_MODELS.filter(({ id }) => id !== "lyrics-whisper").flatMap(({ languages }) => languages))]
 
-/** @property graphics those of an Intel processor, which make the larger models quick */
+/**
+ * @property languageModels whether the models for one language run on this computer
+ * @property graphics those of an Intel processor, which make the larger models quick
+ */
 export interface SpeechSupport {
-    openvino: boolean
+    languageModels: boolean
     graphics: boolean
 }
 export interface ListeningPlan {
@@ -105,7 +108,7 @@ export function planListening(languages: string[], support: SpeechSupport): List
     const hears = (id: string, language: string) => !!speechModel(id)?.languages.includes(language)
     const common = languages.filter((language) => hears("nemotron", language))
     const others = languages.filter((language) => !common.includes(language))
-    const modelFor = (language: string | undefined) => (language && SPEECH_MODELS.find((model) => model.beside && model.languages.includes(language) && (support.openvino || !model.openvino))?.id) || ""
+    const modelFor = (language: string | undefined) => (language && SPEECH_MODELS.find((model) => model.beside && model.languages.includes(language) && (support.languageModels || !model.needs64Bit))?.id) || ""
 
     // Parakeet follows songs as well, but is slow without graphics
     const base = !common.length && others.length ? modelFor(others[0]) : common.length && common.every((language) => language === "en") && support.graphics ? "parakeet" : "nemotron"

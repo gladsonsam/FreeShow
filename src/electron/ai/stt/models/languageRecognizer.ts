@@ -9,8 +9,9 @@ const SECONDS = 8
 const THREADS = Math.min(4, Math.max(2, Math.floor(cpus().length / 4)))
 
 export async function loadLanguageModel(modelDir: string, runtimeDir: string | undefined, files: SpeechFiles): Promise<WindowRecognizer> {
-    if (!files.sherpa) {
-        const recognizer = new NemoRecognizer(SECONDS, NemoRecognizer.device(runtimeDir))
+    if (files.runtime !== "sherpa-onnx") {
+        const device = files.runtime === "openvino" ? NemoRecognizer.device(runtimeDir) : "CPU"
+        const recognizer = new NemoRecognizer(SECONDS, device)
         await recognizer.load(modelDir, runtimeDir, files, THREADS)
         return recognizer
     }

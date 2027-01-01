@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 vi.mock("../../setup/models/lyricsFollower", () => ({ LyricsFollowerSetupManager: {} }))
-vi.mock("../../setup/openvino", () => ({}))
 vi.mock("../../setup/LocalModelManager", () => ({ LocalModelManager: { getModelDir: () => "/models", getEngineDir: () => "/runtime" } }))
-vi.mock("../../setup/sherpa-onnx", () => ({ isSherpaRuntimeReady: () => true }))
+vi.mock("../../setup/sherpa-onnx", () => ({}))
+vi.mock("../../setup/models/pinnedModel", () => ({ RUNTIMES: { "sherpa-onnx": { isReady: () => true } } }))
 vi.mock("../../setup/models/nemotron", () => ({ NemotronSetupManager: {} }))
 vi.mock("../../setup/models/lyricsWhisper", () => ({ LyricsWhisperSetupManager: {} }))
 vi.mock("../../setup/models/quickListening", () => ({ QuickListeningSetupManager: {} }))

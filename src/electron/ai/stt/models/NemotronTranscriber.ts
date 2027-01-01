@@ -2,13 +2,13 @@ import path from "path"
 import { LiveAudioQueue } from "../liveAudioQueue"
 import type { SttEngineOptions } from "../../../../types/ai/AiSettings"
 import { LocalModelManager } from "../../setup/LocalModelManager"
-import { ensureOpenvino, isOpenvinoReady } from "../../setup/openvino"
-import { ensureSherpaRuntime, getSherpaWorkerEnv, isSherpaRuntimeReady } from "../../setup/sherpa-onnx"
+import { getSherpaWorkerEnv } from "../../setup/sherpa-onnx"
 import { NemotronSetupManager } from "../../setup/models/nemotron"
 import { languageModel, languageModelSetup } from "../../setup/models/languageModels"
 import { LyricsFollowerSetupManager } from "../../setup/models/lyricsFollower"
 import { LyricsWhisperSetupManager } from "../../setup/models/lyricsWhisper"
 import { ParakeetSetupManager } from "../../setup/models/parakeet"
+import { RUNTIMES, type SpeechRuntime } from "../../setup/models/pinnedModel"
 import { QuickListeningSetupManager } from "../../setup/models/quickListening"
 import type { HeardWindow, TranscriberSegment } from "../sttHelper"
 import type { NemotronWorkerRequest, NemotronWorkerResponse } from "./nemotronWorker"
@@ -69,10 +69,9 @@ export class NemotronTranscriber {
     async start() {
         const { id, setup } = this.model
         this.modelDir = LocalModelManager.getModelDir(id)
-        this.runtimeDir = LocalModelManager.getEngineDir(this.usesOpenvino ? "openvino" : "sherpa-onnx")
-        if (!(this.usesOpenvino ? isOpenvinoReady : isSherpaRuntimeReady)(this.runtimeDir)) {
-            await (this.usesOpenvino ? ensureOpenvino : ensureSherpaRuntime)(this.runtimeDir, setup.getDownloadManager())
-        }
+        const runtime = RUNTIMES[this.runtime]
+        this.runtimeDir = LocalModelManager.getEngineDir(this.runtime)
+        if (!runtime.isReady(this.runtimeDir)) await runtime.ensure(this.runtimeDir, setup.getDownloadManager())
         if (this.stopped) return false
         if (await this.startWorker()) return true
         if (this.stopped) return false
@@ -129,8 +128,8 @@ export class NemotronTranscriber {
         const id = this.engine.replace("language:", "")
         return { id, setup: languageModelSetup(id)!, language: languageModel(id) }
     }
-    private get usesOpenvino() {
-        return this.engine === "lyrics" || this.engine === "quick" || this.model.language?.runtime === "openvino"
+    private get runtime(): SpeechRuntime {
+        return this.engine === "lyrics" || this.engine === "quick" ? "openvino" : this.model.language?.files.runtime || "sherpa-onnx"
     }
 
     // whether there is a song to follow
@@ -157,7 +156,7 @@ export class NemotronTranscriber {
             if (!utilityProcess?.fork) return false
             child = utilityProcess.fork(path.join(__dirname, "./nemotronWorker.js"), [], {
                 serviceName: "FreeShow AI transcription",
-                env: this.usesOpenvino ? process.env : getSherpaWorkerEnv(this.runtimeDir)
+                env: this.runtime === "sherpa-onnx" ? getSherpaWorkerEnv(this.runtimeDir) : process.env
             })
         } catch (err) {
             console.error("[nemotron] Could not spawn the decode process:", err)

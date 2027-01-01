@@ -74,6 +74,7 @@ export class QuickDriver implements TranscriptionDriver {
         if (NemoRecognizer.device(this.options.runtimeDir) !== "GPU") throw new Error("Quick listening needs Intel graphics")
         const recognizer = new NemoRecognizer(SECONDS)
         await recognizer.load(this.options.modelDir, this.options.runtimeDir, {
+            runtime: "openvino",
             encoder: "encoder-model.fp16.onnx",
             decoder: "decoder_joint-model.onnx"
         })

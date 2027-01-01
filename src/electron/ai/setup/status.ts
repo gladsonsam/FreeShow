@@ -4,6 +4,7 @@ import type { SpeechSupport } from "../../../types/ai/speechModels"
 import { getLLMProvider } from "../llm/llmProviders"
 import { getAiKey } from "./aiKeys"
 import { LocalModelManager, SPEECH_MODELS } from "./LocalModelManager"
+import { isLanguageModelSupported } from "./models/languageModels"
 import { isOpenvinoPlatformSupported } from "./openvino"
 
 const INTEL = 0x8086
@@ -14,14 +15,13 @@ async function checkConnectionStatus(providerId: "ollama" | "anthropic" | "opena
 }
 
 export async function getSpeechSupport(): Promise<SpeechSupport> {
-    const openvino = isOpenvinoPlatformSupported()
-    const info = openvino
+    const info = isOpenvinoPlatformSupported()
         ? ((await app.getGPUInfo("basic").catch(() => null)) as {
               gpuDevice?: { vendorId?: number }[]
           } | null)
         : null
     return {
-        openvino,
+        languageModels: isLanguageModelSupported(),
         graphics: !!info?.gpuDevice?.some(({ vendorId }) => vendorId === INTEL)
     }
 }

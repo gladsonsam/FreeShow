@@ -1,3 +1,5 @@
+import { isOnnxruntimePlatformSupported } from "../onnxruntime"
+import { isOpenvinoPlatformSupported } from "../openvino"
 import { pinnedModelSetup, type SpeechRuntime } from "./pinnedModel"
 
 // Models that hear a few languages well, each pinned to one revision with every file checked.
@@ -5,27 +7,25 @@ import { pinnedModelSetup, type SpeechRuntime } from "./pinnedModel"
 
 /**
  * @property decoder missing when the encoder gives the letters itself
- * @property sherpa runs on sherpa-onnx, which takes other files than OpenVINO
  */
 export interface SpeechFiles {
+    runtime: SpeechRuntime
     encoder: string
     decoder?: string
-    sherpa?: boolean
 }
 interface LanguageModel {
     url: string
-    runtime: SpeechRuntime
     files: SpeechFiles
     pinned: { file: string; sha256: string }[]
 }
 
-// Koyal by Adalat AI (CC-BY-4.0): revision, encoder, decoder, vocabulary
-const KOYAL: Record<string, [string, string, string, string]> = {
-    hi: ["7430294230d0eb468efaba028bf410226a8c5ca4", "f88d1bd93bd8e74ab26d769f0e742d7ac681137c6bec83c4d89e929cfc81447b", "652eb04bfcb5e627c137aa012a477096aa5ad6bba9574d6fd4cb45cf9a0e9a03", "2b079c26dfcb4e9246f9703f1f16aff11b1abd2950d28ca1d9af5a1cd79d6e54"],
-    kn: ["6ec535ac40b50f7046f17fa1f5eea32360acdefd", "4c0f6b85f2b25690f1ef63d7015f87b7b7807c20605736355adabd914c7fb8da", "3edb7f7eecd1a3e5161b0706d68e59f036e3d56a2c7a55b21ff3cc24f24b062e", "83e5289dfd84f12881c8f8093b3d62a7c34d28b1bdd0b57fe8b18aeebd7daa6a"],
-    ml: ["ed18dec018d95dd099ce22dbd6e951dd1e28bf55", "15d9c584f8d2202554d45c4ba3b4a70c28f82298f0e07770827234f388e93a2f", "c87008adb979379d2196af64f9d4e717f17397c8fd85cc064863ba9bf1a6d872", "c2db7814441179ee8eb587120d9449fc398971b3197aa53136e0f104625ebfa4"],
-    ta: ["7770d30df8f11f6a9ecd2550defd94e05e3a6522", "cff366e0362baf0949e7d05a52e22049f74cda864530b37a773b029d7818d746", "13493c3a72be7576eed1440b708b9713f550752895508c2bac796107c18af93d", "784ebbc1ac5438cbee8ee9462fd8c551bc4493022e64ef7a98eeacf5aca67747"],
-    te: ["0b92030b0a224cbdbfc55991cbe2be50eb1a7e67", "032216512d3a2cd52f285eb6814125410561a45ff6631dc2aecc6a5375aafc30", "c784bced8585dacb387156ae58764852d9e5e35efcdb17002fcc7894fb478a0c", "2f915352a1589f34af9251801804b43c558f429504b9c42c56d2d71d4eafcea0"]
+// Koyal by Adalat AI (CC-BY-4.0): revision, encoder, the same in whole numbers, decoder, vocabulary
+const KOYAL: Record<string, [string, string, string, string, string]> = {
+    hi: ["7430294230d0eb468efaba028bf410226a8c5ca4", "f88d1bd93bd8e74ab26d769f0e742d7ac681137c6bec83c4d89e929cfc81447b", "105864927eba071e4974397d7034921f053ee96083a6a56a6a06160ef99612c2", "652eb04bfcb5e627c137aa012a477096aa5ad6bba9574d6fd4cb45cf9a0e9a03", "2b079c26dfcb4e9246f9703f1f16aff11b1abd2950d28ca1d9af5a1cd79d6e54"],
+    kn: ["6ec535ac40b50f7046f17fa1f5eea32360acdefd", "4c0f6b85f2b25690f1ef63d7015f87b7b7807c20605736355adabd914c7fb8da", "2e42e3a35d9888a8a129d0df78a95ea05ee126846f599f3aa8daa9a1094ea68b", "3edb7f7eecd1a3e5161b0706d68e59f036e3d56a2c7a55b21ff3cc24f24b062e", "83e5289dfd84f12881c8f8093b3d62a7c34d28b1bdd0b57fe8b18aeebd7daa6a"],
+    ml: ["ed18dec018d95dd099ce22dbd6e951dd1e28bf55", "15d9c584f8d2202554d45c4ba3b4a70c28f82298f0e07770827234f388e93a2f", "ad348c42d49b500fd6b46b2bc895827adb596d484af7939964ec2ece46cab431", "c87008adb979379d2196af64f9d4e717f17397c8fd85cc064863ba9bf1a6d872", "c2db7814441179ee8eb587120d9449fc398971b3197aa53136e0f104625ebfa4"],
+    ta: ["7770d30df8f11f6a9ecd2550defd94e05e3a6522", "cff366e0362baf0949e7d05a52e22049f74cda864530b37a773b029d7818d746", "48ff7061855d81f463da7fe89bd3a779c4755d399f942c26728686b1ce254204", "13493c3a72be7576eed1440b708b9713f550752895508c2bac796107c18af93d", "784ebbc1ac5438cbee8ee9462fd8c551bc4493022e64ef7a98eeacf5aca67747"],
+    te: ["0b92030b0a224cbdbfc55991cbe2be50eb1a7e67", "032216512d3a2cd52f285eb6814125410561a45ff6631dc2aecc6a5375aafc30", "7a5096eb834ba6b220cf30e4ec55fae7987e767e2df891864c715c2fbe04dfd8", "c784bced8585dacb387156ae58764852d9e5e35efcdb17002fcc7894fb478a0c", "2f915352a1589f34af9251801804b43c558f429504b9c42c56d2d71d4eafcea0"]
 }
 
 // IndicConformer by AI4Bharat (MIT), converted by OpenVoiceOS: revision, weights, vocabulary
@@ -52,14 +52,18 @@ const INDIC: Record<string, [string, string, string]> = {
 }
 const INDIC_GRAPH = "3ed6bfab7afc58a7b6924c6f45c060c75e7d45172dd624e51c38482f882514cc" // the same for all of them
 
+// OpenVINO where it can use the graphics of an Intel processor, which leaves the processor free.
+// Everywhere else ONNX Runtime, which is quickest with the smaller files in whole numbers.
+const runtime: SpeechRuntime = process.platform === "win32" && isOpenvinoPlatformSupported() ? "openvino" : "onnxruntime"
+export const isLanguageModelSupported = () => runtime === "openvino" || isOnnxruntimePlatformSupported()
+
 const MODELS: Record<string, LanguageModel> = {
     // Omnilingual CTC 300M v2 by Meta (Apache-2.0), converted by OpenVoiceOS. The first version writes
     // nonsense, and the one of the sherpa-onnx project is twice as quick but only comes as a .tar.bz2,
     // which older versions of Windows cannot open.
     omnilingual: {
         url: "https://huggingface.co/OpenVoiceOS-Model-Exports/omnilingual-asr-ctc-300m-onnx/resolve/98c94f141593f68cbd5f180d267ca9b8e92f2a3f",
-        runtime: "sherpa-onnx",
-        files: { encoder: "model.int8.onnx", sherpa: true },
+        files: { runtime: "sherpa-onnx", encoder: "model.int8.onnx" },
         pinned: [
             {
                 file: "tokens.txt",
@@ -72,26 +76,22 @@ const MODELS: Record<string, LanguageModel> = {
         ]
     }
 }
-for (const [language, [revision, encoder, decoder, vocabulary]] of Object.entries(KOYAL)) {
+for (const [language, [revision, half, whole, decoder, vocabulary]] of Object.entries(KOYAL)) {
+    const [encoder, sha256] = runtime === "openvino" ? ["encoder-model.fp16.onnx", half] : ["encoder-model.int8.onnx", whole]
     MODELS[`koyal-${language}`] = {
         url: `https://huggingface.co/adalat-ai/koyal-${language}-120m-1.0-onnx/resolve/${revision}`,
-        runtime: "openvino",
-        files: {
-            encoder: "encoder-model.fp16.onnx",
-            decoder: "decoder_joint-model.onnx"
-        },
+        files: { runtime, encoder, decoder: "decoder_joint-model.onnx" },
         pinned: [
             { file: "vocab.txt", sha256: vocabulary },
             { file: "decoder_joint-model.onnx", sha256: decoder },
-            { file: "encoder-model.fp16.onnx", sha256: encoder }
+            { file: encoder, sha256 }
         ]
     }
 }
 for (const [language, [revision, weights, vocabulary]] of Object.entries(INDIC)) {
     MODELS[`indicconformer-${language}`] = {
         url: `https://huggingface.co/OpenVoiceOS-Model-Exports/ai4bharat-indicconformer-${language}-onnx/resolve/${revision}`,
-        runtime: "openvino",
-        files: { encoder: "model.onnx" },
+        files: { runtime, encoder: "model.onnx" },
         pinned: [
             { file: "vocab.txt", sha256: vocabulary },
             { file: "model.onnx", sha256: INDIC_GRAPH },
@@ -108,6 +108,6 @@ export function languageModelSetup(id: string) {
     const model = MODELS[id]
     if (!model) return null
     let manager = managers.get(id)
-    if (!manager) managers.set(id, (manager = pinnedModelSetup(id, "Speech model", model.url, model.pinned, model.runtime)))
+    if (!manager) managers.set(id, (manager = pinnedModelSetup(id, "Speech model", model.url, model.pinned, model.files.runtime)))
     return manager
 }

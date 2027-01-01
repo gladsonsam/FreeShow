@@ -4,8 +4,9 @@ import { LANGUAGE_MODELS } from "../../electron/ai/setup/models/languageModels"
 import { LANGUAGE_NAMES } from "./languageNames"
 import { languageOption, modelsToDownload, planListening, SPEECH_MODELS, SPOKEN_LANGUAGES } from "./speechModels"
 
-const INTEL = { openvino: true, graphics: true }
-const OTHER = { openvino: false, graphics: false }
+const INTEL = { languageModels: true, graphics: true }
+const OTHER = { languageModels: true, graphics: false }
+const OLD = { languageModels: false, graphics: false }
 
 describe("which speech models to use", () => {
     it("takes one when it hears everything, and a second one only for what it cannot", () => {
@@ -16,11 +17,12 @@ describe("which speech models to use", () => {
         expect(planListening(["ml"], INTEL)).toEqual({ engine: "koyal-ml", beside: "", unheard: [] })
     })
     it("hears most on any computer, and says what it cannot", () => {
-        expect(planListening(["en", "ml"], OTHER)).toEqual({ engine: "nemotron", beside: "omnilingual", unheard: [] })
+        expect(planListening(["en", "ml"], OTHER)).toEqual({ engine: "nemotron", beside: "koyal-ml", unheard: [] })
+        expect(planListening(["en", "ml"], OLD)).toEqual({ engine: "nemotron", beside: "omnilingual", unheard: [] })
         expect(planListening(["en", "sw", "yo"], INTEL)).toMatchObject({ beside: "omnilingual", unheard: [] })
-        const hears = (language: string, openvino: boolean) => SPEECH_MODELS.some((model) => model.id !== "lyrics-whisper" && model.languages.includes(language) && (openvino || !model.openvino))
+        const hears = (language: string, languageModels: boolean) => SPEECH_MODELS.some((model) => model.id !== "lyrics-whisper" && model.languages.includes(language) && (languageModels || !model.needs64Bit))
         for (const language of SPOKEN_LANGUAGES) {
-            for (const support of [INTEL, OTHER]) expect([language, planListening([language, "en"], support).unheard]).toEqual([language, hears(language, support.openvino) ? [] : [language]])
+            for (const support of [INTEL, OTHER, OLD]) expect([language, planListening([language, "en"], support).unheard]).toEqual([language, hears(language, support.languageModels) ? [] : [language]])
         }
     })
     it("has a name for every language", () => {
